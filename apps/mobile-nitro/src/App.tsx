@@ -27,6 +27,7 @@ import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
+import { installLocalAgentNotifications } from "./features/notifications/localAgentNotifications.ts";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
@@ -185,10 +186,12 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
+    const stopLocalAgentNotifications = installLocalAgentNotifications();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
     return () => {
       stopMovedThreadDrafts();
       stopIdleThreadPages();
+      stopLocalAgentNotifications?.();
       stopStoreUpdateChecks();
       stopDraftFlush();
       stopAgentRowLayout();

@@ -10,10 +10,14 @@ import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
+import { ElectronSafeStorage } from "../electron/ElectronSafeStorage.ts";
+import * as AtomRelayConnector from "./atomRelayConnector.ts";
+import * as DesktopAtomRelay from "./DesktopAtomRelay.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -71,11 +75,15 @@ function layerMockSpawner(
   );
 }
 
-function layerEnvironmentFor(baseDir: string, env: Record<string, string | undefined> = {}) {
+function layerEnvironmentFor(
+  baseDir: string,
+  env: Record<string, string | undefined> = {},
+  platform: NodeJS.Platform = "darwin",
+) {
   return DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
     homeDirectory: baseDir,
-    platform: "darwin",
+    platform,
     processArch: "x64",
     appVersion: "1.2.3",
     appPath: "/repo",
@@ -153,6 +161,52 @@ const withHarness = <A, E, R>(
       ),
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
+
+describe("DesktopAtomRelay", () => {
+  it.effect("stays disconnected across restarts until the user reconnects or forgets the key", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-" });
+      const storage = Layer.succeed(ElectronSafeStorage, {
+        isEncryptionAvailable: Effect.succeed(true),
+        selectedStorageBackend: Effect.succeedNone,
+        encryptString: (value) => Effect.succeed(encoder.encode(value)),
+        decryptString: (value) => Effect.succeed(new TextDecoder().decode(value)),
+      });
+      const relayLayer = DesktopAtomRelay.layer.pipe(
+        Layer.provide([
+          layerEnvironmentFor(home, {}, "win32"),
+          storage,
+          DesktopManagedPolicy.layerTest(),
+        ]),
+      );
+      using start = vi
+        .spyOn(AtomRelayConnector, "startAtomRelay")
+        .mockImplementation(({ origin }) => ({
+          state: () => ({ origin, status: "online" }),
+          stop: vi.fn(),
+        }));
+      yield* Effect.gen(function* () {
+        const relay = yield* DesktopAtomRelay.DesktopAtomRelay;
+        const backend = new URL("http://127.0.0.1:3774");
+        const config = { origin: "https://relay.example.com", key: "a".repeat(64) };
+        yield* relay.start(backend);
+        yield* relay.configure(config);
+        yield* relay.configure("disconnect");
+        yield* relay.stop;
+        yield* relay.start(backend);
+        assert.deepEqual(yield* relay.state, { origin: config.origin, status: "paused" });
+        assert.equal(start.mock.calls.length, 1);
+        yield* relay.configure("reconnect");
+        assert.deepEqual(start.mock.calls[1], [config, 3774]);
+        yield* relay.configure(null);
+        yield* relay.start(backend);
+        assert.deepEqual(yield* relay.state, { origin: null, status: "off" });
+        assert.isTrue(yield* Effect.isFailure(relay.configure("reconnect")));
+      }).pipe(Effect.provide(relayLayer));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
 
 describe("DesktopServerExposure", () => {
   it.effect("serves a network that connects after launch without a restart", () => {

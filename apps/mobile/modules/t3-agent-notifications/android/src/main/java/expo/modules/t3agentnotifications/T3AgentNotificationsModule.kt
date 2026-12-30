@@ -26,6 +26,14 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { AgentNotifications.clear(it) }
     }
 
+    Function("updateLocal") { scheme: String, ongoingEnabled: Boolean, data: Map<String, String> ->
+      appContext.reactContext?.let { AgentNotifications.updateLocal(it, scheme, ongoingEnabled, data) }
+    }
+
+    Function("clearLocal") {
+      appContext.reactContext?.let { AgentNotifications.clearLocal(it) }
+    }
+
     Function("showShowcaseActivity") { scheme: String, data: Map<String, String> ->
       appContext.reactContext?.let { AgentNotifications.showcase(it, scheme, data) }
     }

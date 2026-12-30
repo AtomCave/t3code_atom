@@ -1,5 +1,6 @@
 import * as NodeURL from "node:url";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -178,16 +179,18 @@ it.live.each([
             assert.equal(runtime.homeLayout.mode, "direct");
           } else {
             assert.include(effective.config.homePath, instanceId);
-            assert.include(effective.config.homePath, "userdata/providers/codex");
+            assert.include(effective.config.homePath, path.join("userdata", "providers", "codex"));
             assert.equal(runtime.homeLayout.mode, "authOverlay");
             assert.equal(
               yield* fs.readLink(path.join(effective.config.homePath, "sessions")),
               path.join(sharedHome, "sessions"),
             );
-            assert.equal(
-              yield* fs.readLink(path.join(effective.config.homePath, "config.toml")),
-              path.join(sharedHome, "config.toml"),
-            );
+            const configFile = path.join(effective.config.homePath, "config.toml");
+            if ((yield* HostProcess.isWindows) && !symlinksSupported) {
+              assert.isFalse(yield* fs.exists(configFile));
+            } else {
+              assert.equal(yield* fs.readLink(configFile), path.join(sharedHome, "config.toml"));
+            }
             assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "auth.json")));
           }
           assert.isUndefined(effective.environment.ACCESS_TOKEN);

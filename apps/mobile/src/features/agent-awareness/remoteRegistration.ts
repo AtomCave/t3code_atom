@@ -2,6 +2,7 @@ import { type LiveActivity } from "expo-widgets";
 import {
   configureAndroidAgentNotifications,
   clearAndroidAgentNotifications,
+  supportsLocalAgentNotifications,
 } from "./androidNotifications";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
@@ -188,7 +189,7 @@ function canRegisterRemoteLiveActivities(): boolean {
 }
 
 function canRegisterPushNotifications(): boolean {
-  return Platform.OS === "ios" || Platform.OS === "android";
+  return Platform.OS === "ios" || (Platform.OS === "android" && !supportsLocalAgentNotifications());
 }
 
 function shouldRegisterAgentAwarenessDeviceForProvider(

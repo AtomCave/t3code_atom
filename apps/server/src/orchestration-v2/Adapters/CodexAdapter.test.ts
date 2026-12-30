@@ -705,6 +705,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly environment?: NodeJS.ProcessEnv;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -732,7 +733,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    environment: {},
+    environment: options.environment ?? {},
     clientFactory: {
       open: () =>
         Effect.succeed(
@@ -3604,7 +3605,51 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           readonly config?: Record<string, unknown>;
         };
         assert.equal(unreadStart.config?.["features.async_compaction"], true);
+        assert.notProperty(unreadStart, "modelProvider");
+        assert.notProperty(unreadStart.config, "model_providers.openai-http");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("defaults new Codex threads to HTTPS without overriding a configured route", () =>
+    Effect.gen(function* () {
+      const start = Effect.fnUntraced(function* (
+        config: Record<string, unknown>,
+        environment: NodeJS.ProcessEnv = {},
+      ) {
+        const { controller } = yield* openCodexHarness({
+          scenario: "codex-http-default",
+          environment,
+          client: {
+            onRequest: (method, _params, _controller, fallback) =>
+              method === "config/read" ? Effect.succeed({ config, origins: {} }) : fallback(),
+          },
+        });
+        return controller.requests().find((r) => r.method === "thread/start")?.params as {
+          readonly modelProvider?: string;
+          readonly config: Record<string, unknown>;
+        };
+      });
+      const fresh = yield* start({ model_provider: null, model_providers: {} });
+      assert.equal(fresh.modelProvider, "openai-http");
+      assert.deepEqual(fresh.config["model_providers.openai-http"], {
+        name: "OpenAI HTTPS",
+        wire_api: "responses",
+        requires_openai_auth: true,
+        supports_websockets: false,
+      });
+      const proxy = "https://proxy.example.com/v1";
+      for (const configured of [
+        yield* start({ model_provider: "openai" }),
+        yield* start({ model_provider: "openai_token_sharing" }),
+        yield* start({ openai_base_url: proxy }),
+        yield* start({}, { OPENAI_BASE_URL: proxy }),
+        yield* start({ model_providers: { openai: { base_url: proxy } } }),
+        yield* start({ model_providers: { "openai-http": { base_url: proxy } } }),
+      ]) {
+        assert.notProperty(configured, "modelProvider");
+        assert.notProperty(configured.config, "model_providers.openai-http");
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("resumes a provider thread without requesting history and reports startup phases", () =>
@@ -3691,9 +3736,12 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       });
       for (const method of ["thread/resume", "thread/fork"] as const) {
         const req = controller.requests().find((r) => r.method === method)?.params as {
+          readonly modelProvider?: string;
           readonly config?: Record<string, unknown>;
         };
         assert.equal(req?.config?.["model_reasoning_effort"], "high");
+        assert.equal(req.modelProvider, method === "thread/fork" ? "openai-http" : undefined);
+        assert.property(req.config, "model_providers.openai-http");
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

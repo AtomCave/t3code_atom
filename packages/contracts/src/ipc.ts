@@ -492,7 +492,34 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+export const AtomRelayConfig = Schema.Struct({
+  origin: Schema.String,
+  key: Schema.String,
+});
+export type AtomRelayConfig = typeof AtomRelayConfig.Type;
+
+export const AtomRelayUpdate = Schema.NullOr(
+  Schema.Union([AtomRelayConfig, Schema.Literals(["disconnect", "reconnect"])]),
+);
+export type AtomRelayUpdate = typeof AtomRelayUpdate.Type;
+
+export const AtomRelayState = Schema.Struct({
+  origin: Schema.NullOr(Schema.String),
+  status: Schema.Literals([
+    "off",
+    "paused",
+    "connecting",
+    "online",
+    "rejected",
+    "offline",
+    "blocked",
+    "locked",
+  ]),
+});
+export type AtomRelayState = typeof AtomRelayState.Type;
+
 export interface DesktopServerExposureState {
+  atomRelay?: AtomRelayState;
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
   advertisedHost: string | null;
@@ -501,6 +528,7 @@ export interface DesktopServerExposureState {
 }
 
 export const DesktopServerExposureStateSchema = Schema.Struct({
+  atomRelay: Schema.optionalKey(AtomRelayState),
   mode: DesktopServerExposureModeSchema,
   endpointUrl: Schema.NullOr(Schema.String),
   advertisedHost: Schema.NullOr(Schema.String),
@@ -1208,6 +1236,7 @@ export interface DesktopBridge {
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
+  setAtomRelay: (update: AtomRelayUpdate) => Promise<AtomRelayState>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
   setTailscaleServeEnabled: (input: {
     readonly enabled: boolean;

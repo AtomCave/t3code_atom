@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { atomRelayOrigin, DEFAULT_ATOM_RELAY_ORIGIN } from "@t3tools/client-runtime/atom-relay";
+import { Platform } from "nitro-ui-core";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
@@ -55,6 +57,7 @@ export function AddEnvironmentScreen() {
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  const [relayMode, setRelayMode] = useState(false);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -66,7 +69,8 @@ export function AddEnvironmentScreen() {
   const signInFirst = showSignIn && !linkedPairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
-  const connectDisabled = connecting || host.trim() === "";
+  const connectDisabled =
+    connecting || host.trim() === "" || (relayMode && (!atomRelayOrigin(host) || !code.trim()));
 
   const fill = (next: { readonly host: string; readonly code: string }) => {
     setHost(next.host);
@@ -110,6 +114,7 @@ export function AddEnvironmentScreen() {
     if (scannerPaused) return;
     try {
       fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
+      setRelayMode(false);
       setScannerPaused(true);
       setError(null);
     } catch (scanError) {
@@ -257,13 +262,25 @@ export function AddEnvironmentScreen() {
         )}
 
         <View key="enter" layout={{ gap: 8 }}>
+          {Platform.OS === "android" ? (
+            <Button
+              fullWidth
+              disabled={connecting}
+              label={relayMode ? m(msg("Use another address")) : m(msg("Use self-hosted relay"))}
+              onPress={() => {
+                setRelayMode(!relayMode);
+                fill({ host: relayMode ? "" : DEFAULT_ATOM_RELAY_ORIGIN, code: "" });
+                setError(null);
+              }}
+            />
+          ) : null}
           <Text
             fontSize={14}
             fontWeight="medium"
             color={theme.secondary}
             layout={{ paddingLeft: 16 }}
           >
-            {m(msg("Or enter the address and code"))}
+            {relayMode ? m(msg("Self-hosted relay")) : m(msg("Or enter the address and code"))}
           </Text>
           <View
             layout={{ overflow: "hidden", borderWidth: 1 }}
@@ -276,7 +293,7 @@ export function AddEnvironmentScreen() {
             <FieldRow
               key={`host:${fieldsKey}`}
               label={m(msg("Address"))}
-              placeholder="192.168.1.100:3773"
+              placeholder={relayMode ? DEFAULT_ATOM_RELAY_ORIGIN : "192.168.1.100:3773"}
               defaultValue={host}
               onChange={onHostChange}
             />
@@ -300,11 +317,17 @@ export function AddEnvironmentScreen() {
             layout={{ paddingLeft: 16, paddingRight: 16 }}
           >
             {error ??
-              m(
-                msg(
-                  "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
-                ),
-              )}
+              (relayMode
+                ? m(
+                    msg(
+                      "Check the HTTPS address and enter the one-time pairing code from Sharing & access on your PC. Keep the relay key on your PC.",
+                    ),
+                  )
+                : m(
+                    msg(
+                      "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
+                    ),
+                  ))}
           </Text>
         </View>
 

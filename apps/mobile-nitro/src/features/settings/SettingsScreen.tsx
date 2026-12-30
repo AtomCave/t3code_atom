@@ -108,6 +108,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "VoiceModels":
     case "CloudVoice":
       return "voice";
+    case "Hardware":
+      return "hardware";
     case "Providers":
     case "ProviderEnvironments":
     case "Provider":
@@ -423,6 +425,13 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),
+        },
+        {
+          id: "hardware",
+          icon: "cpu",
+          title: m(msg("Hardware")),
+          terms: ["BLE", msg("Bluetooth"), msg("BLE connections")],
+          open: openPage("Hardware"),
         },
       ],
     },

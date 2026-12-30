@@ -1,0 +1,25 @@
+[Unit]
+Description=Atom Relay for a single T3 Code desktop
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/atom-relay
+EnvironmentFile=/etc/atom-relay/relay.env
+DynamicUser=yes
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

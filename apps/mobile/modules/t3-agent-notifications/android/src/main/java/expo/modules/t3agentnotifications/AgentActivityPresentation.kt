@@ -9,7 +9,14 @@ import android.text.style.StyleSpan
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
-internal data class ActivityRow(val status: String, val title: String, val project: String)
+internal data class ActivityRow(
+  val status: String,
+  val title: String,
+  val project: String,
+  val displayStatus: String = status
+)
+
+private fun String?.localLabel(limit: Int = 40) = this?.trim()?.take(limit)?.trimEnd()?.ifBlank { null }
 
 internal enum class ActivityPhase(
   val status: String,
@@ -65,10 +72,18 @@ internal enum class ActivityPhase(
 }
 
 /** The relay orders rows and their deep link together; never reorder them in the client. */
-internal fun activityRows(data: Map<String, String>) = (0..4).mapNotNull {
+internal fun activityRows(data: Map<String, String>, local: Boolean = false) = (0..4).mapNotNull {
   val parts = data["activity_line_$it"]?.split('\t', limit = 3) ?: return@mapNotNull null
   if (parts.size != 3 || parts[1].isBlank()) {
     null
+  } else if (local) {
+    val status = parts[0].take(40)
+    ActivityRow(
+      status,
+      parts[1].localLabel(120).orEmpty(),
+      parts[2].localLabel(120).orEmpty(),
+      data["activity_status_$it"].localLabel() ?: status
+    )
   } else {
     ActivityRow(parts[0].take(40), parts[1].take(120), parts[2].take(120))
   }
@@ -86,8 +101,14 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
     else -> rows.firstOrNull()?.let { ActivityPhase.forStatus(it.status) }
   }
 
-internal class ActivityPresentation(data: Map<String, String>, private val active: Boolean) {
-  private val rows = activityRows(data)
+internal class ActivityPresentation(
+  data: Map<String, String>,
+  private val active: Boolean,
+  private val local: Boolean = false
+) {
+  private val rows = activityRows(data, local)
+  private val labels = if (local) data else emptyMap()
+  private val localSummary = labels["activity_summary"].localLabel(120)
   private val hero = rows.firstOrNull()
   val phase = activityPhase(data, rows)
   private val activeCount = data["activity_active_count"]?.toIntOrNull()?.coerceAtLeast(0)
@@ -106,6 +127,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     hero == null -> data["activity_title"]?.takeIf { it.isNotBlank() }?.take(120)
       ?: "Agent activity"
     rows.size == 1 -> hero.title
+    localSummary != null -> localSummary
     attentionCount == 1 -> "1 needs you"
     attentionCount > 1 -> "$attentionCount need you"
     activeCount > 0 && failedCount > 0 -> "$failedCount failed"
@@ -114,7 +136,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     else -> "All finished"
   }
 
-  val chip = when {
+  val chip = labels["activity_chip"].localLabel(7) ?: when {
     !active -> if (phase == ActivityPhase.FAILED) "Failed" else "Done"
     phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7) ?: "Active"
     phase == ActivityPhase.RUNNING && activeCount > 1 ->
@@ -122,7 +144,8 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     else -> phase.chip
   }
 
-  val action = if (active) phase?.action ?: "Open" else null
+  val action = if (active) labels["activity_action"].localLabel() ?: phase?.action ?: "Open" else null
+  val dismiss = labels["activity_dismiss"].localLabel() ?: "Dismiss"
 
   fun applyTo(builder: NotificationCompat.Builder, context: Context) {
     val tint = phase?.let { ContextCompat.getColor(context, it.color) }
@@ -134,7 +157,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     builder.setContentTitle(if (tintedSummary) tinted(summary, tint!!) else summary)
     if (rows.size > 1) {
       builder.setSubText(
-        listOfNotNull(
+        labels["activity_subtext"].localLabel(120) ?: listOfNotNull(
           hero!!.project.takeIf { singleProject && it.isNotBlank() },
           if (activeCount > 0) "$activeCount active" else "$threadCount threads"
         ).joinToString(" · ")
@@ -164,8 +187,13 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     SpannableStringBuilder().apply {
       val status = ActivityPhase.forStatus(row.status)
       val color = ContextCompat.getColor(context, status?.color ?: R.color.agent_activity_waiting)
-      append(tinted(row.status, color, bold = true))
-      append(" ").append(row.title)
+      append(tinted(row.displayStatus, color, bold = true))
+      if (!local) {
+        append(" ").append(row.title)
+      } else if (row.title.isNotBlank()) {
+        if (isNotEmpty()) append(" · ")
+        append(row.title)
+      }
       // Promoted cards drop text color, so the separator has to do the work of the dimming.
       if (trailing.isNotBlank()) {
         val start = length

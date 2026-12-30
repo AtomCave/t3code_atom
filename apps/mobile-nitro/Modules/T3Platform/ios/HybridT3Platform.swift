@@ -454,6 +454,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func clearAndroidAgentNotifications() throws {}
 
+  func usesLocalAgentNotifications() throws -> Bool { false }
+
+  func updateLocalAgentNotifications(
+    scheme: String, ongoingEnabled: Bool, data: [String: String]
+  ) throws {}
+
+  func clearLocalAgentNotifications() throws {}
+
   func openAndroidLiveUpdateSettings() throws -> Bool { false }
 
   func getIncomingSharePayloads() throws -> [IncomingSharePayload] {

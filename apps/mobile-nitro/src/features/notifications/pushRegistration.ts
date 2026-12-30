@@ -130,8 +130,12 @@ function isLiveActivitiesEnabled(): boolean {
   return liveActivitiesOverride ?? readPreferences().liveActivitiesEnabled !== false;
 }
 
-function appUrlScheme(bundleId: string): string {
+export function appUrlScheme(bundleId: string): string {
   return bundleId.endsWith(".dev") ? "t3nitro-dev" : "t3nitro";
+}
+
+export function usesLocalAgentNotifications(): boolean {
+  return Platform.OS === "android" && t3Platform().usesLocalAgentNotifications();
 }
 
 /** Resolves false only when the relay rejected this registration. */
@@ -452,6 +456,7 @@ export function armLiveActivityForLocalWork(input: {
  * rejected the last attempt.
  */
 export function refreshPushRegistration(): Promise<boolean> {
+  if (usesLocalAgentNotifications()) return Promise.resolve(true);
   if (running !== null) {
     rerun = true;
     return running;

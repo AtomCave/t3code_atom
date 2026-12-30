@@ -495,6 +495,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
 
+  // Git lists submodules and nested repositories as directories. Passing one to fmt
+  // would recursively format a separate working tree.
+  const isPresentFile = (file: string) =>
+    fs.stat(inRoot(file)).pipe(
+      Effect.map((info) => info.type === "File"),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+    );
+
   // Format changed files before taking the cache baseline and building the check plan so any
   // concurrent edit during formatting is still checked by every step before caching.
   let preResults: Array<{
@@ -503,7 +514,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly time: string;
   }> = [];
   if (input.format) {
-    const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+    const initialPresent = yield* Effect.filter(files, isPresentFile);
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
         [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
@@ -522,7 +533,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
   }
 
-  const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+  const present = yield* Effect.filter(files, isPresentFile);
   const code = present.filter((file) => CODE.test(file));
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);

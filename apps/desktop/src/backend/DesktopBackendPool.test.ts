@@ -29,6 +29,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import { DesktopAtomRelay } from "./DesktopAtomRelay.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
@@ -136,6 +137,14 @@ function layerPool(
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
   return DesktopBackendPool.layer.pipe(
+    Layer.provide(
+      Layer.succeed(DesktopAtomRelay, {
+        state: Effect.succeed(null),
+        start: () => Effect.void,
+        stop: Effect.void,
+        configure: () => Effect.die("unexpected relay configuration"),
+      }),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(
         DesktopEnvironment.layer({

@@ -43,7 +43,13 @@ import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx"
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { PairingLinkScreen } from "./PairingLinkScreen.tsx";
-import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
+import {
+  ChatScreen,
+  GeneralScreen,
+  HardwareScreen,
+  KeyboardScreen,
+  LanguageScreen,
+} from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import {
   AddProviderScreen,
@@ -119,6 +125,7 @@ const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
+const StandardHardwareScreen = standardSettings(HardwareScreen);
 const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerOverviewScreen = standardSettings(IssueTrackerOverviewScreen);
@@ -254,6 +261,12 @@ export function SettingsTab() {
         name="CloudVoice"
         component={StandardCloudVoiceScreen}
         options={{ title: m(msg("Cloud providers")) }}
+      />
+      <SettingsStack.Screen
+        name="Hardware"
+        component={StandardHardwareScreen}
+        getId={() => "Hardware"}
+        options={{ title: m(msg("Hardware")) }}
       />
       <SettingsStack.Screen
         name="Providers"

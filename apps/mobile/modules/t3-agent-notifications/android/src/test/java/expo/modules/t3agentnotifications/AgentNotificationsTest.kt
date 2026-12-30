@@ -663,6 +663,116 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
 }
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [24, 33, 36], manifest = Config.NONE)
+class AgentNotificationsLocalTest : AgentNotificationsFixture() {
+  private fun attention(id: String) =
+    update(id, true) - "device_id" - "user_hash" - "updated_at" + mapOf(
+      "activity_phase" to "waiting_for_approval",
+      "activity_line_0" to "Approval\tTest thread\tTest project",
+      "alert_body" to "Approve this action"
+    )
+
+  private fun local(data: Map<String, String>, ongoing: Boolean = true) =
+    AgentNotifications.updateLocal(context, "t3code-preview", ongoing, data)
+
+  @Test
+  fun localLabelsKeepTheOriginalPhaseAndSeparateOnlyVisibleFields() {
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    val data = attention("localized") - "activity_phase" + mapOf(
+      "activity_line_0" to "Approval\t 发布预览版 \t 客户端 ",
+      "activity_status_0" to " 等待审批 ",
+      "activity_summary" to "1 项需要处理",
+      "activity_subtext" to "2 项任务",
+      "activity_chip" to "待审批",
+      "activity_action" to "去审批",
+      "activity_dismiss" to "忽略"
+    )
+    local(data)
+    val single = manager.activeNotifications.single().notification
+    assertEquals("发布预览版", single.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals("等待审批 · 客户端", single.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    assertEquals(context.getColor(R.color.agent_activity_attention), single.color)
+    assertEquals("待审批", single.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+    assertEquals(listOf("去审批", "忽略"), single.actions.map { it.title.toString() })
+
+    local(data + ("activity_line_0" to "Approval\t发布预览版\t  "))
+    val noProject = manager.activeNotifications.single().notification
+    assertEquals("等待审批", noProject.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+    val multiple = data + mapOf(
+      "activity_line_2" to "Working\t编译\t服务端",
+      "activity_status_2" to "进行中",
+      "activity_action" to "  "
+    )
+    local(multiple)
+    val card = manager.activeNotifications.single().notification
+    assertEquals("1 项需要处理", card.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+    assertEquals("2 项任务", card.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    assertEquals("Approve", card.actions[0].title.toString())
+    assertEquals(
+      "等待审批 · 发布预览版 · 客户端\n进行中 · 编译 · 服务端",
+      card.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+    )
+    val remote = ActivityPresentation(multiple, active = true)
+    assertEquals("1 needs you", remote.summary)
+    assertEquals("Approve", remote.chip)
+    assertEquals("Dismiss", remote.dismiss)
+  }
+
+  @Test
+  fun withoutCloudRegistrationAttentionKeepsTheCardAndCompletionReplacesIt() {
+    AgentNotifications.clear(context)
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    local(attention("visible"))
+    lifecycle.currentState = Lifecycle.State.CREATED
+    local(attention("visible"))
+    val card = manager.activeNotifications.single()
+    assertEquals("t3-local-agent-activity", card.tag)
+    assertEquals(
+      "t3code-preview://threads/environment/thread",
+      shadowOf(card.notification.contentIntent).savedIntent.dataString
+    )
+    local(attention("second"))
+    assertEquals(2, manager.activeNotifications.size)
+    val finished = attention("done") + mapOf(
+      "active" to "false",
+      "alert_body" to "Completed",
+      "activity_phase" to "completed",
+      "activity_line_0" to "Done\tTest thread\tTest project",
+      "activity_expires_at" to (System.currentTimeMillis() + 900000).toString()
+    )
+    local(finished)
+    local(finished)
+    val alert = manager.activeNotifications.single()
+    assertEquals("Completed", alert.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    AgentNotifications.clearLocal(context)
+    local(finished)
+    assertTrue(manager.activeNotifications.isEmpty())
+  }
+
+  @Test
+  fun localDismissAndDisconnectPreserveCloudStateAndSeenAlertIds() {
+    AgentNotifications.receive(context, update("shared", true))
+    local(attention("shared"))
+    assertEquals(4, manager.activeNotifications.size)
+    val card = manager.activeNotifications.single { it.tag == "t3-local-agent-activity" }
+    AgentActivityDismissReceiver().onReceive(context, shadowOf(card.notification.deleteIntent).savedIntent)
+    local(attention("shared"))
+    assertEquals(3, manager.activeNotifications.size)
+    AgentNotifications.clearLocal(context)
+    assertEquals(2, manager.activeNotifications.size)
+    AgentNotifications.receive(context, update("next", false))
+    local(attention("shared"), ongoing = false)
+    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+    local(attention("next"))
+    assertEquals(3, manager.activeNotifications.size)
+    shadowOf(manager).setNotificationsEnabled(false)
+    local(attention("denied"))
+    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+  }
+}
+
+@RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 33, 36], manifest = Config.NONE)
 class AgentNotificationChannelsTest {
   @Test

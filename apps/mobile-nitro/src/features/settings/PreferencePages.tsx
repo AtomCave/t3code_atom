@@ -79,6 +79,21 @@ export function KeyboardScreen() {
   );
 }
 
+export function HardwareScreen() {
+  const m = useMessages();
+  return (
+    <SettingsPage>
+      <GroupedSection title={m(msg("Bluetooth"))}>
+        <GroupedRow
+          title={m(msg("BLE connections"))}
+          subtitle={m(msg("Device connections will be available in a future update."))}
+          subtitleLines={0}
+        />
+      </GroupedSection>
+    </SettingsPage>
+  );
+}
+
 const GROUPING_OPTIONS: ReadonlyArray<{
   readonly mode: SidebarProjectGroupingMode;
   readonly title: string;

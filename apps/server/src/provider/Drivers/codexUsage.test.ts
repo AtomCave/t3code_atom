@@ -156,7 +156,7 @@ describe("parseCodexLine", () => {
         info: { last_token_usage: last, total_token_usage: total },
       });
     const parsed = [
-      line("session_meta", "1T23:59:50", { id: "session-a", model_provider: "openai" }),
+      line("session_meta", "1T23:59:50", { id: "session-a", model_provider: "openai-http" }),
       context("1T23:59:50", "turn-1", "gpt-6-sol"),
       request("1T23:59:51", counters(100, 20)),
       snapshot("1T23:59:52", counters(100, 20), counters(100, 20)),

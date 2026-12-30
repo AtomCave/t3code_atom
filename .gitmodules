@@ -1,0 +1,3 @@
+[submodule "native/ai_talkie"]
+	path = native/ai_talkie
+	url = https://github.com/AtomCave/ai_talkie.git

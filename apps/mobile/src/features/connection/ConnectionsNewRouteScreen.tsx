@@ -16,7 +16,8 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
+import { atomRelayOrigin, DEFAULT_ATOM_RELAY_ORIGIN } from "@t3tools/client-runtime/atom-relay";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -101,6 +102,7 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [relayMode, setRelayMode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -131,7 +133,10 @@ function PairingForm({
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
-  const connectDisabled = connecting || hostInput.trim().length === 0;
+  const connectDisabled =
+    connecting ||
+    hostInput.trim().length === 0 ||
+    (relayMode && (!atomRelayOrigin(hostInput) || !codeInput.trim()));
 
   const clearError = () => {
     setSubmitError(null);
@@ -181,6 +186,7 @@ function PairingForm({
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
+      setRelayMode(false);
       setHostInput(host);
       setCodeInput(code);
       onChangeConnectionPairingUrl(pairingUrl);
@@ -201,6 +207,7 @@ function PairingForm({
   };
 
   const handleSubmit = async () => {
+    if (connectDisabled) return;
     const pairingUrl = buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
     setSubmitError(null);
@@ -283,8 +290,22 @@ function PairingForm({
           />
 
           <View collapsable={false} className="gap-2">
+            {Platform.OS === "android" && !linked ? (
+              <Button
+                fullWidth
+                tone="secondary"
+                disabled={connecting}
+                label={relayMode ? gt`Use another address` : gt`Use self-hosted relay`}
+                onPress={() => {
+                  setRelayMode(!relayMode);
+                  setHostInput(relayMode ? "" : DEFAULT_ATOM_RELAY_ORIGIN);
+                  setCodeInput("");
+                  clearError();
+                }}
+              />
+            ) : null}
             <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-              {gt`Or enter the address and code`}
+              {relayMode ? gt`Self-hosted relay` : gt`Or enter the address and code`}
             </Text>
             <View
               collapsable={false}
@@ -296,7 +317,7 @@ function PairingForm({
               <PairingInputRow
                 label={gt`Address`}
                 keyboardType="url"
-                placeholder="192.168.1.100:3773"
+                placeholder={relayMode ? DEFAULT_ATOM_RELAY_ORIGIN : "192.168.1.100:3773"}
                 value={hostInput}
                 onChangeText={handleHostChange}
               />
@@ -320,9 +341,11 @@ function PairingForm({
               )}
             >
               {pairingConnectionError ??
-                (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                  : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+                (relayMode
+                  ? gt`Check the HTTPS address and enter the one-time pairing code from Sharing & access on your PC. Keep the relay key on your PC.`
+                  : linked
+                    ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                    : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
 

@@ -478,7 +478,7 @@ function codexRequestRecord(
     reportedCostUsd: null,
     speed,
     ...(!sawThreadSettings &&
-    state.modelProvider === "openai" &&
+    (state.modelProvider === "openai" || state.modelProvider === "openai-http") &&
     state.sessionId.length > 0 &&
     turnId.length > 0
       ? { unresolvedServiceTierTurnId: turnId }

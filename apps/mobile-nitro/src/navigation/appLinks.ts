@@ -179,6 +179,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   keyboard: { name: "Keyboard" },
   voice: { name: "Voice" },
   microphone: { name: "Voice" },
+  hardware: { name: "Hardware" },
   "provider-accounts": { name: "Providers" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },

@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
+import { atomRelayEndpoint, atomRelayOrigin } from "./atomRelay.ts";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import {
@@ -78,6 +79,37 @@ describe("resolveCurrentOriginPairingUrl", () => {
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
+  });
+});
+
+describe("self-hosted relay pairing", () => {
+  it("keeps the pairing credential on the online relay origin and out of requests", () => {
+    const origin = "https://relay.example.com:8443";
+    expect(atomRelayEndpoint({ origin, status: "offline" })).toBeNull();
+    const endpoint = atomRelayEndpoint({ origin, status: "online" });
+    if (!endpoint) throw new Error("Missing relay endpoint");
+    const [option] = pairingShareOptions({
+      endpoints: [endpoint],
+      credential: "one-time",
+      hostedAppUrl: "https://app.t3.codes",
+    });
+    expect(option?.url).toBe(`${origin}/pair#token=one-time`);
+    expect(option?.qrShareable).toBe(true);
+  });
+
+  it("rejects insecure origins and addresses with hidden destinations or credentials", () => {
+    expect(atomRelayOrigin(" https://relay.example.com:8443/ ")).toBe(
+      "https://relay.example.com:8443",
+    );
+    for (const invalid of [
+      "http://relay.example.com",
+      "https://user@other.example.com",
+      "https://host/?token=secret",
+      "https://host/path",
+      "https://host/#secret",
+    ]) {
+      expect(atomRelayOrigin(invalid)).toBeNull();
+    }
   });
 });
 

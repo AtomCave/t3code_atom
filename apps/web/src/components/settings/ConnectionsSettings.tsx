@@ -49,6 +49,8 @@ import {
 } from "./ConnectionsSettings.logic";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { atomRelayEndpoint } from "@t3tools/client-runtime/atom-relay";
+import { AtomRelayRow } from "./AtomRelayRow";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -388,11 +390,17 @@ function ConnectionsSettingsContent({
     string | null
   >(null);
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
-    ReadonlyMap<string, string>
+    PairingLinkSharing["credentials"]
   >(() => new Map());
   const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, watched: boolean) => {
-    setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
+  const handlePairingLinkCreated = (
+    created: AuthPairingCredentialResult,
+    watched: boolean,
+    phoneRelayId?: string,
+  ) => {
+    setCreatedPairingCredentials((current) =>
+      new Map(current).set(created.id, { credential: created.credential, phoneRelayId }),
+    );
     if (watched) setNewestPairingLinkId(created.id);
   };
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
@@ -710,19 +718,20 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
-  const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
-    ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
-    : visibleDesktopNetworkAdvertisedEndpoints;
+  const relay = desktopServerExposureState?.atomRelay;
+  const relayEndpoint = atomRelayEndpoint(relay);
+  const visibleDesktopAdvertisedEndpoints = [
+    ...(relayEndpoint ? [relayEndpoint] : []),
+    ...visibleDesktopNetworkAdvertisedEndpoints,
+    ...(tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : []),
+  ];
   const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
   const defaultDesktopAdvertisedEndpoint =
-    defaultDesktopNetworkAdvertisedEndpoint ??
-    selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
-      defaultAdvertisedEndpointKey,
-    );
+    (relayEndpoint ? null : defaultDesktopNetworkAdvertisedEndpoint) ??
+    selectPairingEndpoint(visibleDesktopAdvertisedEndpoints, defaultAdvertisedEndpointKey);
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
@@ -1069,6 +1078,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   : gt`Exposed on all interfaces.`
             }
           />
+        ) : relay?.origin ? (
+          gt`Local network access is off. The self-hosted relay works independently.`
         ) : desktopServerExposureState ? (
           gt`Only this machine can connect, plus your own devices when T3 Connect is on.`
         ) : (
@@ -1300,6 +1311,22 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
                 {renderTailscaleRow()}
+                {relay && canManageRelay ? (
+                  <AtomRelayRow
+                    relay={relay}
+                    managed={remoteClientsDenial}
+                    pairPhone={
+                      canWriteAccess && relayEndpoint && !remoteClientsDenial ? (
+                        <CreatePairingLink
+                          environmentId={accessEnvironmentId}
+                          phoneRelay={relayEndpoint}
+                          delegatableScopes={delegatableScopes(accessSessionState.data)}
+                          onPairingLinkCreated={handlePairingLinkCreated}
+                        />
+                      ) : null
+                    }
+                  />
+                ) : null}
                 {renderWslRow()}
               </>
             ) : canManageLocalBackend ? (

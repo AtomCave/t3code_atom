@@ -13,6 +13,12 @@ Click **Set up** next to Codex on the Welcome page, or select Codex in **Setting
 
 If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` in the server environment and restart. See [Provider check timeouts](./install.md#provider-check-timeouts).
 
+## Codex connections in T3 Atom
+
+New Codex CLI threads and forks use `openai-http` by default. Codex sends model requests over HTTPS and skips the initial WebSocket connection. The environment running Codex supplies this default to desktop, web, and mobile clients. It leaves your Codex files unchanged.
+
+An explicit provider, custom OpenAI endpoint, or existing definition of `openai` or `openai-http` takes precedence. To use Codex's built-in OpenAI connection for new threads, enter `-c model_provider=openai` in the provider's **Launch arguments**. Resuming a thread keeps its saved provider. ChatGPT sharing connections keep their own authentication and transport.
+
 ## Use multiple accounts
 
 Configure multiple CLI logins with an **account folder** so work and personal accounts can continue the same threads:

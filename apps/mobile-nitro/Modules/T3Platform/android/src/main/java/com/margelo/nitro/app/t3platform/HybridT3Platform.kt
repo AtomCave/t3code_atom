@@ -40,6 +40,7 @@ import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.google.android.play.core.review.ReviewManagerFactory
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
@@ -596,6 +597,24 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun clearAndroidAgentNotifications() {
     T3AgentNotifications.clear(AndroidHost.context)
+  }
+
+  private val localAgentNotifications by lazy {
+    FirebaseOptions.fromResource(AndroidHost.context) == null
+  }
+
+  override fun usesLocalAgentNotifications(): Boolean = localAgentNotifications
+
+  override fun updateLocalAgentNotifications(
+    scheme: String,
+    ongoingEnabled: Boolean,
+    data: Map<String, String>,
+  ) {
+    T3AgentNotifications.updateLocal(AndroidHost.context, scheme, ongoingEnabled, data)
+  }
+
+  override fun clearLocalAgentNotifications() {
+    T3AgentNotifications.clearLocal(AndroidHost.context)
   }
 
   override fun openAndroidLiveUpdateSettings(): Boolean =

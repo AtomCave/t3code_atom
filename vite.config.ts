@@ -7,7 +7,9 @@ import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import { testWorkerLimit } from "./packages/shared/src/testing/workerLimit.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
+const SUBMODULE_PATHS = ["native/ai_talkie", "native/ai_talkie/**"];
 const TEST_EXCLUDE = [
+  ...SUBMODULE_PATHS,
   "**/.repos/**",
   "**/.t3/**",
   "**/node_modules/**",
@@ -281,6 +283,7 @@ const EFFECT_RULES = {
 } as const;
 
 export const lintIgnorePatterns = [
+  ...SUBMODULE_PATHS,
   ".repos",
   ".repos/**",
   "infra/task-cache/vendor/**",
@@ -399,6 +402,7 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      ...SUBMODULE_PATHS,
       ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.

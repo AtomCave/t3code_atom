@@ -46,8 +46,10 @@ import {
 } from "./remoteRegistration";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
+import { supportsLocalAgentNotifications } from "./androidNotifications";
 
 vi.mock("./androidNotifications", () => ({
+  supportsLocalAgentNotifications: vi.fn(() => false),
   supportsAndroidAgentNotifications: vi.fn(() => true),
   configureAndroidAgentNotifications: vi.fn(),
   clearAndroidAgentNotifications: vi.fn(),
@@ -327,6 +329,7 @@ const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundO
 describe("makeRelayDeviceRegistrationRequest", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.mocked(supportsLocalAgentNotifications).mockReturnValue(false);
     vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "ios",
       data: "apns-token",
@@ -667,6 +670,24 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       yield* refreshAgentAwarenessRegistration();
 
       expect(registrations.at(-1)).toMatchObject({ pushToken: "rotated-fcm-token" });
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
+  it.effect("skips Firebase registration on local Android even with a signed-in account", () => {
+    vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
+    vi.mocked(supportsLocalAgentNotifications).mockReturnValue(true);
+    vi.mocked(Notifications.getDevicePushTokenAsync).mockClear();
+    vi.mocked(Notifications.addPushTokenListener).mockClear();
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk"), "user-a");
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      yield* refreshAgentAwarenessRegistration();
+      expect(Notifications.addPushTokenListener).not.toHaveBeenCalled();
+      expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
       Effect.provide(layerRelayTest),

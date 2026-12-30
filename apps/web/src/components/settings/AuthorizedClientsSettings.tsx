@@ -137,6 +137,7 @@ type PairingLinkListRowProps = {
   /** The environment isn't answering, so the link may have ended since it was listed. */
   mayBeUsed?: boolean;
   credential: string | undefined;
+  phonePairing?: boolean;
   defaultShareOpen: boolean;
   /** Whether this page is served by the environment the link pairs with. */
   servedByEnvironment: boolean;
@@ -154,6 +155,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
   pairingLink,
   mayBeUsed = false,
   credential,
+  phonePairing = false,
   defaultShareOpen,
   servedByEnvironment,
   endpointUrl,
@@ -302,7 +304,9 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
             </p>
           ) : shareablePairingUrl === null ? (
             <p className="text-2xs text-muted-foreground/70">
-              {canEnableNetworkAccess ? (
+              {phonePairing ? (
+                <T>Reconnect the original relay to show this QR code.</T>
+              ) : canEnableNetworkAccess ? (
                 <T>
                   Network access is off, so this link has no QR code. To pair over your local
                   network, turn on Network access in Sharing &amp; access. After <Var>T3 Code</Var>{" "}
@@ -318,7 +322,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
           ) : null}
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-          {shareablePairingUrl && canCopyToClipboard ? (
+          {!phonePairing && shareablePairingUrl && canCopyToClipboard ? (
             <Button
               size="xs"
               variant="outline"
@@ -410,7 +414,29 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
           </Button>
         </div>
       </div>
-      {isQrPanelOpen && qrPairingUrl !== null ? (
+      {phonePairing && qrPairingUrl !== null && canRenderQrForSelection ? (
+        <div className="mt-3 flex flex-col items-center gap-2 border-t border-border/50 pt-3 text-center">
+          <p className="text-sm">
+            <T>On your phone, open Add environment and scan this one-time QR code.</T>
+          </p>
+          <QRCodeSvg
+            value={qrPairingUrl}
+            size={232}
+            level="M"
+            marginSize={4}
+            title={gt`Pairing link. Scan to open on another device`}
+          />
+          <p className="max-w-full truncate text-xs text-muted-foreground" dir="ltr">
+            {endpoints[0]?.httpBaseUrl}
+          </p>
+          {canCopyToClipboard ? (
+            <Button size="sm" variant="outline" onClick={handleCopyCode}>
+              {isCodeCopied ? <CheckIcon aria-hidden /> : null}
+              {isCodeCopied ? gt`Copied` : gt`Copy code only`}
+            </Button>
+          ) : null}
+        </div>
+      ) : isQrPanelOpen && qrPairingUrl !== null ? (
         <div
           id={qrPanelId}
           className="mt-3 flex flex-col gap-4 border-t border-border/50 pt-3 sm:flex-row sm:items-start sm:justify-between"
@@ -513,14 +539,20 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
 type CreatePairingLinkProps = {
   /** Opens the dialog for a new pairing link right away. */
   readonly initiallyOpen?: boolean;
+  readonly phoneRelay?: AdvertisedEndpoint;
   environmentId: EnvironmentId;
   /** `watched`: the dialog that made it stayed open, so nothing else is on screen by now. */
-  onPairingLinkCreated: (result: AuthPairingCredentialResult, watched: boolean) => void;
+  onPairingLinkCreated: (
+    result: AuthPairingCredentialResult,
+    watched: boolean,
+    phoneRelayId?: string,
+  ) => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
 };
 
 export const CreatePairingLink = memo(function CreatePairingLink({
   environmentId,
+  phoneRelay,
   onPairingLinkCreated,
   delegatableScopes,
   initiallyOpen = false,
@@ -569,7 +601,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     });
     if (result._tag === "Success") {
       const watched = dialogSession === pairingDialogSessionRef.current;
-      onPairingLinkCreated(result.value, watched);
+      onPairingLinkCreated(result.value, watched, phoneRelay?.id);
       if (watched) handlePairingDialogOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -609,23 +641,32 @@ export const CreatePairingLink = memo(function CreatePairingLink({
         {pairingDenial === undefined ? (
           <DialogTrigger
             render={
-              <Button size="xs-multiline" className="max-w-full" variant="default">
-                <PlusIcon className="size-3" />
-                <T>Create link</T>
-              </Button>
+              phoneRelay ? (
+                <Button size="sm">
+                  <QrCodeIcon aria-hidden />
+                  {gt`Pair phone`}
+                </Button>
+              ) : (
+                <Button size="xs-multiline" className="max-w-full" variant="default">
+                  <PlusIcon className="size-3" />
+                  <T>Create link</T>
+                </Button>
+              )
             }
           />
         ) : null}
         <DialogPopup className="max-w-md">
           <DialogHeader>
-            <DialogTitle>
-              <T>Create pairing link</T>
-            </DialogTitle>
+            <DialogTitle>{phoneRelay ? gt`Pair phone` : <T>Create pairing link</T>}</DialogTitle>
             <DialogDescription>
-              <T>
-                Generate a one-time link that another device can use to pair with this backend as an
-                authorized client.
-              </T>
+              {phoneRelay ? (
+                gt`Choose what your phone can do, then generate a one-time QR code for ${{ address: phoneRelay.httpBaseUrl }}.`
+              ) : (
+                <T>
+                  Generate a one-time link that another device can use to pair with this backend as
+                  an authorized client.
+                </T>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -637,7 +678,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
                 data-broadcast-field
                 value={pairingLabel}
                 onChange={(event) => setPairingLabel(event.target.value)}
-                placeholder={gt`e.g. Living room iPad`}
+                placeholder={phoneRelay ? gt`e.g. My phone` : gt`e.g. Living room iPad`}
                 disabled={isCreatingPairingLink}
                 autoFocus
                 onKeyDown={(event) => {
@@ -735,7 +776,11 @@ export const CreatePairingLink = memo(function CreatePairingLink({
               disabled={isCreatingPairingLink || selectedScopes.length === 0}
               onClick={() => void handleCreatePairingLink()}
             >
-              {isCreatingPairingLink ? gt`Creating…` : gt`Create link`}
+              {isCreatingPairingLink
+                ? gt`Creating…`
+                : phoneRelay
+                  ? gt`Generate QR code`
+                  : gt`Create link`}
             </Button>
           </DialogFooter>
         </DialogPopup>

@@ -489,7 +489,10 @@ function LinkTimeLeft(props: {
 export interface PairingLinkSharing {
   readonly newestLinkId: string | null;
   /** The codes of links created on this page, which the server never shows again. */
-  readonly credentials: ReadonlyMap<string, string>;
+  readonly credentials: ReadonlyMap<
+    string,
+    { readonly credential: string; readonly phoneRelayId: string | undefined }
+  >;
   /** Whether this page is served by the environment the links pair with. */
   readonly servedByEnvironment: boolean;
   readonly endpointUrl: string | null | undefined;
@@ -512,6 +515,13 @@ function LinkDetails(props: {
   const environment = row.places[0]?.environment;
   if (row.link === null || environment === undefined) return null;
   const { environmentId, label, canWrite } = environment;
+  const created = sharing?.credentials.get(row.link.id);
+  const phoneRelayId = created?.phoneRelayId;
+  const endpoints = sharing?.endpoints ?? NO_ENDPOINTS;
+  // Never switch a phone QR to a different host if the relay drops or is reconfigured.
+  const phoneRelay = phoneRelayId
+    ? endpoints.find((endpoint) => endpoint.id === phoneRelayId)
+    : null;
   const revoke = async (id: string) => {
     if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
     setRevokingId(id);
@@ -536,7 +546,7 @@ function LinkDetails(props: {
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{gt`Pairing link`}</DialogTitle>
+        <DialogTitle>{phoneRelayId ? gt`Pair phone` : gt`Pairing link`}</DialogTitle>
         <DialogDescription dir={textDirection(label)}>{label}</DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -545,11 +555,12 @@ function LinkDetails(props: {
             environmentId={environmentId}
             pairingLink={row.link}
             mayBeUsed={environment.read !== "ready"}
-            credential={sharing?.credentials.get(row.link.id)}
-            defaultShareOpen={sharing?.newestLinkId === row.link.id}
-            servedByEnvironment={sharing?.servedByEnvironment ?? false}
-            endpointUrl={sharing?.endpointUrl}
-            endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
+            credential={created?.credential}
+            phonePairing={!!phoneRelayId}
+            defaultShareOpen={!!phoneRelayId || sharing?.newestLinkId === row.link.id}
+            servedByEnvironment={!phoneRelayId && (sharing?.servedByEnvironment ?? false)}
+            endpointUrl={phoneRelayId ? null : sharing?.endpointUrl}
+            endpoints={phoneRelayId ? (phoneRelay ? [phoneRelay] : NO_ENDPOINTS) : endpoints}
             defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
             canEnableNetworkAccess={sharing?.canEnableNetworkAccess ?? false}
             revokingPairingLinkId={revokingId}

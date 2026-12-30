@@ -18,6 +18,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { showAlert } from "../../ui/uikit.ts";
 import {
+  localNotificationPermissionAtom,
+  requestLocalNotificationPermission,
+} from "../notifications/localAgentNotifications.ts";
+import {
   applyLiveActivityUpdatesPreference,
   isLiveActivityEnvironmentUpdateError,
 } from "../notifications/liveActivityPreferences.ts";
@@ -28,6 +32,7 @@ import {
   readPushSessionClerkToken,
   refreshPushRegistration,
   requestNotificationPermission,
+  usesLocalAgentNotifications,
 } from "../notifications/pushRegistration.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
@@ -53,6 +58,107 @@ function isAndroidLiveUpdateSettingsSupported(): boolean {
 
 /** Settings → Notifications: Device Notifications and iOS Live Activities / Android Live Updates. */
 export function NotificationsScreen() {
+  return usesLocalAgentNotifications() ? <LocalNotificationsScreen /> : <PushNotificationsScreen />;
+}
+
+function LiveUpdateSettingsRow() {
+  const m = useMessages();
+  return (
+    <ActionRow
+      icon="bolt.circle"
+      title={m(msg("Live Update Settings"))}
+      onPress={() => {
+        if (!t3Platform().openAndroidLiveUpdateSettings()) {
+          void showAlert(
+            mNow(msg("Couldn't open Settings")),
+            mNow(
+              msg`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+            ),
+          );
+        }
+      }}
+    />
+  );
+}
+
+function LocalNotificationsScreen() {
+  const m = useMessages();
+  const permission = useAtomValue(localNotificationPermissionAtom);
+  const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const [requesting, setRequesting] = useState(false);
+  const disabled = !preferencesLoaded || permission !== "granted";
+
+  const enable = async () => {
+    if (permission === "denied") {
+      t3Platform().openAppSettings();
+      return;
+    }
+    setRequesting(true);
+    const next = await requestLocalNotificationPermission().catch(() => null);
+    setRequesting(false);
+    if (next === null) {
+      void showAlert(
+        mNow(msg("Notifications unavailable")),
+        mNow(msg("Could not request notification permission.")),
+      );
+    } else if (next !== "granted") {
+      await alertOpenSettings(
+        mNow(msg("Notifications disabled")),
+        mNow(msg("Notifications were denied for this app. Open Settings to enable them.")),
+      );
+    }
+  };
+
+  const save = (patch: Parameters<typeof savePreferences>[0]) =>
+    void savePreferences(patch).catch((error: unknown) => {
+      void showAlert(
+        mNow(msg("Couldn't update notifications")),
+        errorDisplayMessage(error, mNow) ?? mNow(msg("Could not enable agent notifications.")),
+      );
+    });
+
+  return (
+    <SettingsPage>
+      <GroupedSection
+        title={m(msg("Agent activity"))}
+        footer={m(msg("Updates arrive while this app is connected to your computer."))}
+      >
+        {permission !== "granted" ? (
+          <ActionRow
+            icon="bell.badge"
+            title={m(msg("Enable notifications"))}
+            disabled={requesting}
+            onPress={() => void enable()}
+          />
+        ) : null}
+        <ToggleRow
+          title={m(msg("Task progress"))}
+          disabled={disabled}
+          value={preferences.liveActivitiesEnabled}
+          onChange={(value) => save({ liveActivitiesEnabled: value })}
+        />
+        <ToggleRow
+          title={m(msg("Agent alerts"))}
+          description={m(msg("Get alerts when a task finishes, fails or needs your input."))}
+          disabled={disabled}
+          value={preferences.localAgentAlertsEnabled}
+          onChange={(value) => save({ localAgentAlertsEnabled: value })}
+        />
+        <ToggleRow
+          title={m(msg("Only when a thread needs you"))}
+          description={m(msg("Approvals, questions and failures. Finished turns stay quiet."))}
+          disabled={disabled || !preferences.localAgentAlertsEnabled}
+          value={preferences.notificationsOnlyWhenNeeded}
+          onChange={(value) => save({ notificationsOnlyWhenNeeded: value })}
+        />
+        {isAndroidLiveUpdateSettingsSupported() ? <LiveUpdateSettingsRow /> : null}
+      </GroupedSection>
+    </SettingsPage>
+  );
+}
+
+function PushNotificationsScreen() {
   const m = useMessages();
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
@@ -327,22 +433,7 @@ export function NotificationsScreen() {
             onPress={() => void onLiveActivitiesChange(false)}
           />
         ) : null}
-        {supportsAndroidLiveUpdateSettings ? (
-          <ActionRow
-            icon="bolt.circle"
-            title={m(msg("Live Update Settings"))}
-            onPress={() => {
-              if (!t3Platform().openAndroidLiveUpdateSettings()) {
-                void showAlert(
-                  mNow(msg("Couldn't open Settings")),
-                  mNow(
-                    msg`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
-                  ),
-                );
-              }
-            }}
-          />
-        ) : null}
+        {supportsAndroidLiveUpdateSettings ? <LiveUpdateSettingsRow /> : null}
       </GroupedSection>
       {!isSignedIn && accountLoaded ? (
         <Note>

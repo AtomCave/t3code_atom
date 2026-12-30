@@ -107,6 +107,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`new line`,
     msg({ context: "settings search keyword" })`hardware keyboard`,
   ],
+  SettingsHardware: ["BLE", msg("Bluetooth"), msg("BLE connections")],
   SettingsVoice: [
     msg("Model memory"),
     msg("Unload now"),

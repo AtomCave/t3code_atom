@@ -18,30 +18,39 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.security.MessageDigest
 
+private const val LOCAL_EXTRA = "local"
+
 class T3AgentActivityDismissReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    T3AgentNotifications.dismiss(context)
+    T3AgentNotifications.dismiss(context, intent.getBooleanExtra(LOCAL_EXTRA, false))
   }
 }
 
 class T3AgentActivityExpiryReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    T3AgentNotifications.expire(context)
+    T3AgentNotifications.expire(context, intent.getBooleanExtra(LOCAL_EXTRA, false))
   }
 }
 
-/** Handles relay `t3_kind=agent_activity` FCM data pushes natively, matching apps/mobile. */
 object T3AgentNotifications {
-  private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
-  private const val ACTIVITY_TAG = "t3-agent-activity"
-  private const val ALERT_TAG = "t3-agent-alert"
-  private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
-  private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
   private const val MAX_LIFETIME_MS = 24 * 60 * 60 * 1000L
+
+  // Signing out of T3 Connect must leave locally paired environments' notifications alone.
+  private enum class Source(val prefix: String, val activityId: Int) {
+    REMOTE("t3-agent", 73001),
+    LOCAL("t3-local-agent", 73002);
+
+    val activityTag = "$prefix-activity"
+    val alertTag = "$prefix-alert"
+    val alertThreadTag = "$alertTag-thread:"
+
+    fun preferences(context: Context): SharedPreferences =
+      context.getSharedPreferences("$prefix-notifications", Context.MODE_PRIVATE)
+  }
 
   @Synchronized
   fun configure(
@@ -51,7 +60,7 @@ object T3AgentNotifications {
     scheme: String,
     ongoingEnabled: Boolean,
   ) {
-    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val prefs = Source.REMOTE.preferences(context)
     if (
       prefs.getString("userId", null) != userId ||
       prefs.getString("deviceId", null) != deviceId
@@ -67,19 +76,28 @@ object T3AgentNotifications {
       .putBoolean("ongoing", ongoingEnabled)
       .apply()
     if (ongoingEnabled && !wasEnabled) prefs.edit().putBoolean("dismissed", false).apply()
-    if (!ongoingEnabled) cancelActivity(context)
+    if (!ongoingEnabled) Source.REMOTE.cancelActivity(context)
     channels(context)
   }
 
   @Synchronized
   fun clear(context: Context) {
+    Source.REMOTE.clearNotifications(context)
+    Source.REMOTE.preferences(context).edit().clear().apply()
+  }
+
+  @Synchronized
+  fun clearLocal(context: Context) {
+    Source.LOCAL.clearNotifications(context)
+  }
+
+  private fun Source.clearNotifications(context: Context) {
     cancelActivity(context)
-    context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().clear().apply()
     val manager = manager(context)
     manager.activeNotifications.filter {
-      it.tag == ACTIVITY_TAG || it.tag == ALERT_TAG ||
-        it.tag?.startsWith(ALERT_THREAD_TAG) == true ||
-        it.tag?.startsWith("$ALERT_TAG-summary:") == true
+      it.tag == alertTag ||
+        it.tag?.startsWith(alertThreadTag) == true ||
+        it.tag?.startsWith("$alertTag-summary:") == true
     }.forEach { manager.cancel(it.tag, it.id) }
   }
 
@@ -90,17 +108,17 @@ object T3AgentNotifications {
   }
 
   @Synchronized
-  fun dismiss(context: Context) {
-    context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
-      .edit().putBoolean("dismissed", true).apply()
-    cancelActivity(context)
+  fun dismiss(context: Context, local: Boolean) {
+    val source = if (local) Source.LOCAL else Source.REMOTE
+    source.preferences(context).edit().putBoolean("dismissed", true).apply()
+    source.cancelActivity(context)
   }
 
   @Synchronized
-  fun expire(context: Context, now: Long = System.currentTimeMillis()) {
-    val expiresAt = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
-      .getLong("expiresAt", 0)
-    if (expiresAt > 0 && expiresAt <= now) cancelActivity(context)
+  fun expire(context: Context, local: Boolean) {
+    val source = if (local) Source.LOCAL else Source.REMOTE
+    val expiresAt = source.preferences(context).getLong("expiresAt", 0)
+    if (expiresAt > 0 && expiresAt <= System.currentTimeMillis()) source.cancelActivity(context)
   }
 
   fun openLiveUpdateSettings(context: Context): Boolean {
@@ -125,8 +143,27 @@ object T3AgentNotifications {
   }
 
   @Synchronized
+  fun updateLocal(
+    context: Context,
+    scheme: String,
+    ongoingEnabled: Boolean,
+    data: Map<String, String>,
+  ) {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+      clearLocal(context)
+      return
+    }
+    val prefs = Source.LOCAL.preferences(context)
+    if (prefs.getString("scheme", null) != scheme || prefs.getBoolean("ongoing", false) != ongoingEnabled) {
+      prefs.edit().putString("scheme", scheme).putBoolean("ongoing", ongoingEnabled).apply()
+    }
+    val now = System.currentTimeMillis()
+    Source.LOCAL.deliver(context, prefs, data + ("updated_at" to now.toString()), now)
+  }
+
+  @Synchronized
   fun receive(context: Context, data: Map<String, String>) {
-    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    val prefs = Source.REMOTE.preferences(context)
     val updatedAt = data["updated_at"]?.toLongOrNull() ?: return
     val deviceId = prefs.getString("deviceId", null)
     val userId = prefs.getString("userId", null)
@@ -136,18 +173,27 @@ object T3AgentNotifications {
       data["user_hash"] == userHash(userId, deviceId)
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-      channels(context)
-      val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
-      val alerted = showAlert(context, prefs, scheme, data)
-      updateActivity(context, prefs, data, updatedAt, alerted)
+      Source.REMOTE.deliver(context, prefs, data, updatedAt)
     }
+  }
+
+  private fun Source.deliver(
+    context: Context,
+    prefs: SharedPreferences,
+    data: Map<String, String>,
+    updatedAt: Long,
+  ) {
+    channels(context)
+    val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
+    val alerted = showAlert(context, prefs, scheme, data)
+    updateActivity(context, prefs, data, updatedAt, alerted)
   }
 
   private fun userHash(userId: String, deviceId: String): String =
     MessageDigest.getInstance("SHA-256").digest("$userId:$deviceId".toByteArray())
       .joinToString("") { "%02x".format(it) }
 
-  private fun showAlert(
+  private fun Source.showAlert(
     context: Context,
     prefs: SharedPreferences,
     scheme: String,
@@ -179,7 +225,7 @@ object T3AgentNotifications {
     return false
   }
 
-  private fun postAlert(
+  private fun Source.postAlert(
     context: Context,
     scheme: String,
     data: Map<String, String>,
@@ -188,9 +234,9 @@ object T3AgentNotifications {
     val title = data["alert_title"].orEmpty().take(120)
     val body = data["alert_body"].orEmpty().take(608)
     val threadGroup = data["alert_group"]?.takeIf { it.isNotBlank() }
-    val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
+    val tag = threadGroup?.let { "$alertThreadTag$it" } ?: alertTag
     val id = if (threadGroup != null) 0 else alertId.hashCode()
-    val group = threadGroup ?: ALERT_TAG
+    val group = threadGroup ?: alertTag
     val notification = base(context, ALERT_CHANNEL)
       .setContentTitle(title)
       .setContentText(body)
@@ -223,14 +269,14 @@ object T3AgentNotifications {
     return !late
   }
 
-  private fun postGroupSummary(
+  private fun Source.postGroupSummary(
     context: Context,
     scheme: String,
     group: String,
     data: Map<String, String>,
   ) {
     val children = manager(context).activeNotifications.filter {
-      it.tag == ALERT_TAG && it.notification.group == group
+      it.tag == alertTag && it.notification.group == group
     }
     if (children.size <= 1) return
     val style = NotificationCompat.InboxStyle()
@@ -247,10 +293,10 @@ object T3AgentNotifications {
       .setAutoCancel(true)
       .setContentIntent(contentIntent(context, scheme, data["alert_path"], 0))
       .build()
-    manager(context).notify("$ALERT_TAG-summary:$group", 0, summary)
+    manager(context).notify("$alertTag-summary:$group", 0, summary)
   }
 
-  private fun updateActivity(
+  private fun Source.updateActivity(
     context: Context,
     prefs: SharedPreferences,
     data: Map<String, String>,
@@ -306,7 +352,7 @@ object T3AgentNotifications {
     }
   }
 
-  private fun showActivity(
+  private fun Source.showActivity(
     context: Context,
     scheme: String,
     data: Map<String, String>,
@@ -315,12 +361,12 @@ object T3AgentNotifications {
   ) {
     val dismissIntent = PendingIntent.getBroadcast(
       context,
-      ACTIVITY_ID,
-      Intent(context, T3AgentActivityDismissReceiver::class.java),
+      activityId,
+      Intent(context, T3AgentActivityDismissReceiver::class.java).putExtra(LOCAL_EXTRA, this == Source.LOCAL),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val presentation = ActivityPresentation(data, active)
-    val openThread = contentIntent(context, scheme, data["activity_path"], ACTIVITY_ID)
+    val presentation = ActivityPresentation(data, active, local = this == Source.LOCAL)
+    val openThread = contentIntent(context, scheme, data["activity_path"], activityId)
     val ongoing = active || Build.VERSION.SDK_INT >= 36
     val builder = base(context, ACTIVITY_CHANNEL)
       .setOngoing(ongoing)
@@ -335,29 +381,29 @@ object T3AgentNotifications {
     presentation.applyTo(builder, context)
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, "Dismiss", dismissIntent)
-    manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
+    if (ongoing) builder.addAction(0, presentation.dismiss, dismissIntent)
+    manager(context).notify(activityTag, activityId, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       val expiresAt = System.currentTimeMillis() + remainingMs
-      context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit()
+      preferences(context).edit()
         .putLong("expiresAt", expiresAt).apply()
       context.getSystemService(AlarmManager::class.java)
         .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, expiresAt, expiryIntent(context))
     }
   }
 
-  private fun expiryIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+  private fun Source.expiryIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
     context,
-    ACTIVITY_ID,
-    Intent(context, T3AgentActivityExpiryReceiver::class.java),
+    activityId,
+    Intent(context, T3AgentActivityExpiryReceiver::class.java).putExtra(LOCAL_EXTRA, this == Source.LOCAL),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
   )
 
-  private fun cancelActivity(context: Context) {
-    manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)
+  private fun Source.cancelActivity(context: Context) {
+    manager(context).cancel(activityTag, activityId)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       context.getSystemService(AlarmManager::class.java).cancel(expiryIntent(context))
-      context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().remove("expiresAt").apply()
+      preferences(context).edit().remove("expiresAt").apply()
     }
   }
 

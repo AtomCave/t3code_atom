@@ -1,4 +1,6 @@
 import {
+  AtomRelayState,
+  AtomRelayUpdate,
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
 } from "@t3tools/contracts/ipc";
@@ -7,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
+import { DesktopAtomRelay } from "../../backend/DesktopAtomRelay.ts";
 import * as DesktopServerExposure from "../../backend/DesktopServerExposure.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -22,7 +25,18 @@ export const getServerExposureState = DesktopIpc.makeIpcMethod({
   result: DesktopServerExposureStateSchema,
   handler: Effect.fn("desktop.ipc.serverExposure.getState")(function* () {
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-    return yield* serverExposure.getState;
+    const atomRelay = yield* (yield* DesktopAtomRelay).state;
+    const state = yield* serverExposure.getState;
+    return atomRelay ? { ...state, atomRelay } : state;
+  }),
+});
+
+export const setAtomRelay = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_ATOM_RELAY_CHANNEL,
+  payload: AtomRelayUpdate,
+  result: AtomRelayState,
+  handler: Effect.fn("desktop.ipc.serverExposure.setAtomRelay")(function* (input) {
+    return yield* (yield* DesktopAtomRelay).configure(input);
   }),
 });
 

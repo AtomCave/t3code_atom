@@ -154,6 +154,7 @@ describe("decodePreferences", () => {
       dictationEnabled: false,
       rawAudioEnabled: true,
       liveActivitiesEnabled: false,
+      localAgentAlertsEnabled: false,
       notificationsOnlyWhenNeeded: true,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
