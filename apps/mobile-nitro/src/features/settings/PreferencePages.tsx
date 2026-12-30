@@ -16,6 +16,7 @@ import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/prefer
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
 import { ActionRow, ChoiceMenuRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { TalkieSettings } from "./TalkieSettings.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -81,6 +82,7 @@ export function KeyboardScreen() {
 
 export function HardwareScreen() {
   const m = useMessages();
+  if (Platform.OS === "android") return <TalkieSettings />;
   return (
     <SettingsPage>
       <GroupedSection title={m(msg("Bluetooth"))}>

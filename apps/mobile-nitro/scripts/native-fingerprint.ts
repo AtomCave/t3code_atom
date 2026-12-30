@@ -34,6 +34,8 @@ const platformInputs: Record<NativePlatform, ReadonlyArray<string>> = {
     // android/app/build.gradle.kts and Modules/T3Terminal/android/nitro-ui.cmake.
     "apps/mobile/modules/t3-terminal/android/src/main/jniLibs",
     "native/libghostty-vt/include",
+    // Modules/T3Platform/android/nitro-ui.gradle shares the BLE client with Expo.
+    "apps/mobile/modules/t3-talkie/android/src/main/java/com/t3tools/talkie",
   ],
 };
 // A module's other platform never reaches this platform's binary.

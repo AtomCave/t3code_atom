@@ -41,6 +41,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     DeviceSignals.shared.appStateListener = listener
   }
 
+  func setTalkieListener(listener: (any Callback<(String), Void>)?) throws {}
+
+  func talkieCommand(action: String, id: String) throws {}
+
   func getNetworkPath() throws -> NetworkPath { DeviceSignals.shared.networkPath }
 
   func setNetworkPathListener(listener: (any Callback<(NetworkPath), Void>)?) throws {

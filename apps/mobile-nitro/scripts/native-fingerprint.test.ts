@@ -9,6 +9,15 @@ import * as NodePath from "node:path";
 
 import { nativeFingerprint } from "./native-fingerprint.ts";
 
+function linkDirectory(relativeTarget: string, link: string) {
+  if (NodePath.sep === "\\") {
+    // Junctions need an absolute target and work without Windows symlink privileges.
+    NodeFS.symlinkSync(NodePath.resolve(NodePath.dirname(link), relativeTarget), link, "junction");
+  } else {
+    NodeFS.symlinkSync(relativeTarget, link);
+  }
+}
+
 it("changes only for the platform whose native inputs changed", () => {
   const repo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nitro-fingerprint-"));
   const write = (file: string, contents: string) => {
@@ -27,7 +36,7 @@ it("changes only for the platform whose native inputs changed", () => {
     write("apps/mobile-nitro/Modules/Kit/src/Kit.nitro.ts", "one");
     // A module that links a source kept in apps/mobile, as T3Terminal does.
     write("apps/mobile/modules/terminal/Terminal.swift", "one");
-    NodeFS.symlinkSync(
+    linkDirectory(
       "../../../mobile/modules/terminal",
       NodePath.join(repo, "apps/mobile-nitro/Modules/Kit/core"),
     );
@@ -81,11 +90,11 @@ it("ignores git-ignored files inside symlinked directories and follows nested li
     write("apps/mobile/modules/terminal/Terminal.swift", "one");
     write("apps/mobile/modules/shared/Shared.swift", "one");
     NodeFS.mkdirSync(NodePath.join(repo, "apps/mobile-nitro/Modules/Kit"), { recursive: true });
-    NodeFS.symlinkSync(
+    linkDirectory(
       "../../../mobile/modules/terminal",
       NodePath.join(repo, "apps/mobile-nitro/Modules/Kit/core"),
     );
-    NodeFS.symlinkSync("../shared", NodePath.join(repo, "apps/mobile/modules/terminal/nested"));
+    linkDirectory("../shared", NodePath.join(repo, "apps/mobile/modules/terminal/nested"));
     NodeChildProcess.execFileSync("git", ["init", "--quiet"], { cwd: repo });
 
     const [ios, android] = both();

@@ -430,7 +430,7 @@ function settingsSections(input: {
           id: "hardware",
           icon: "cpu",
           title: m(msg("Hardware")),
-          terms: ["BLE", msg("Bluetooth"), msg("BLE connections")],
+          terms: ["BLE", "AI Talkie", msg("Bluetooth"), msg("BLE connections")],
           open: openPage("Hardware"),
         },
       ],

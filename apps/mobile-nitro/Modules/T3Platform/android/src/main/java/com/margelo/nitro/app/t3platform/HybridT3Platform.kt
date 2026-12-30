@@ -301,6 +301,18 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     AndroidDeviceSignals.appStateListener = listener
   }
 
+  override fun setTalkieListener(listener: Callback<(json: String) -> Unit>?) {
+    mainHandler.post {
+      AndroidTalkie.setListener(listener?.let { callback ->
+        { json -> callback.callAndForget(json) }
+      })
+    }
+  }
+
+  override fun talkieCommand(action: String, id: String) {
+    mainHandler.post { AndroidTalkie.command(action, id) }
+  }
+
   override fun getNetworkPath(): NetworkPath = AndroidDeviceSignals.networkPath
 
   override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) {

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import androidx.core.view.WindowCompat
+import com.margelo.nitro.app.t3platform.AndroidTalkie
 import com.margelo.nitro.app.t3platform.HybridT3Platform
 import com.margelo.nitro.app.t3uikit.HybridT3UIKit
 import com.margelo.nitro.navigation.AndroidNavigationChrome
@@ -22,6 +23,7 @@ class MainActivity : NitroActivity() {
       clearNavigationIntent()
     }
     super.onCreate(savedInstanceState)
+    AndroidTalkie.attach(this)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       // Tab and back swaps toggle large subtrees GONE/VISIBLE; skip AiAi ContentCapture walks on traversal.
       window.decorView.importantForContentCapture =

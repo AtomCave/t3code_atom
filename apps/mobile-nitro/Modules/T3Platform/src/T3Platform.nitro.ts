@@ -166,6 +166,10 @@ export declare class T3Platform extends HybridObject {
   /** Calls `listener` on the main thread with each new app state; `undefined` removes it. */
   setAppStateListener(listener: ((state: string) => void) | undefined): void;
 
+  /** Android BLE. Removing the screen listener leaves the device connected. */
+  setTalkieListener(listener: ((json: string) => void) | undefined): void;
+  talkieCommand(action: string, id: string): void;
+
   /** The current network path (`unknown` until the first update). */
   getNetworkPath(): NetworkPath;
 

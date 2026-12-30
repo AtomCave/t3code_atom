@@ -1,3 +1,6 @@
+android.sourceSets.main.java.srcDir(new File(rootProject.projectDir,
+  "../../mobile/modules/t3-talkie/android/src/main/java/com/t3tools/talkie"))
+
 dependencies {
   implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation("com.google.firebase:firebase-messaging:24.1.0")
