@@ -37,8 +37,11 @@ private val UP = UUID.fromString("5f410001-f7c1-4aaa-a4f4-d0c21be70001")
 private val DOWN = UUID.fromString("5f410002-f7c1-4aaa-a4f4-d0c21be70001")
 private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 private const val SAVED = "readyAddress"
+private const val ASR = "asrUrl"
+private const val THRESHOLD = "micThreshold"
 private const val MIN_MTU = 166 + 3
 private const val MAX_DEVICES = 24
+private val CAPTION_INTERRUPTS = setOf("startMic", "startRecording", "playTest", "playMusic")
 
 @SuppressLint("MissingPermission")
 class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
@@ -60,6 +63,56 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   private var watching = false
   private var timer: Runnable? = null
   private var speaker: TalkieSpeakerTest? = null
+  private var threshold = prefs.getInt(THRESHOLD, -38).coerceIn(-65, -10)
+  private var asr = prefs.getString(ASR, "").orEmpty().takeIf(TalkieAsr::valid).orEmpty()
+  private var micTimer: Runnable? = null
+  private val captionPackets = ArrayDeque<ByteArray>()
+  private var captionWriting = false
+  private var afterCaption: String? = null
+  private val captionTimeout = Runnable { finish("timeout") }
+  private val mic = TalkieMicTest(
+    send = { command -> checked(false) { gatt?.let { write(it, command.toByteArray(), false) } } },
+    schedule = { delay, task ->
+      cancelMicTimer()
+      micTimer = Runnable { checked(false) { task() } }.also { main.postDelayed(it, delay) }
+    },
+    cancelTimer = ::cancelMicTimer,
+    now = SystemClock::elapsedRealtime,
+    disconnect = { finish("timeout") },
+    publish = { snapshot() },
+    post = { task -> main.post { task() } },
+    onTranscript = ::showCaption,
+  )
+
+  private fun showCaption(text: String) {
+    if (step != Step.CONNECTED || speaker?.busy != false || mic.active) return
+    captionPackets.clear()
+    captionPackets.addAll(TalkieCaption.packets(text))
+    if (!captionWriting) checked(false) { nextCaptionPacket() }
+  }
+
+  private fun nextCaptionPacket() {
+    main.removeCallbacks(captionTimeout)
+    captionWriting = false
+    val link = gatt ?: return
+    val resume = afterCaption
+    afterCaption = null
+    if (resume != null) return command(resume, activeId)
+    val data = captionPackets.removeFirstOrNull() ?: return
+    captionWriting = true
+    main.postDelayed(captionTimeout, 2500)
+    write(link, data, false)
+  }
+
+  private fun interruptCaption() {
+    captionPackets.clear()
+    afterCaption = null
+  }
+
+  private fun cancelMicTimer() {
+    micTimer?.let { main.removeCallbacks(it) }
+    micTimer = null
+  }
 
   fun publish() {
     if (watching) checked(scan != null) { snapshot() } else snapshot()
@@ -73,6 +126,11 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     }
     val json = JSONObject().put("status", status).put("devices", items)
       .put("savedId", savedId).put("activeId", activeId)
+      .put("mic", JSONObject()
+        .put("configured", asr.isNotEmpty()).put("url", asr)
+        .put("threshold", threshold).put("level", mic.level)
+        .put("durationMs", mic.durationMs).put("phase", mic.phase).put("manual", mic.manual)
+        .put("text", mic.text).put("issue", mic.issue))
     speaker?.let {
       json.put("audio", JSONObject()
         .put("volume", it.volume)
@@ -83,6 +141,15 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   }
 
   fun command(action: String, id: String) {
+    // A new audio operation supersedes the image, but its in-flight ATT write still needs an ack.
+    if (captionWriting && id == activeId && action in CAPTION_INTERRUPTS) {
+      captionPackets.clear()
+      afterCaption = action
+      return
+    }
+    if ((action == "stopMic" || action == "stopTest") && (id.isEmpty() || id == activeId)) {
+      afterCaption = null
+    }
     when (action) {
       "scan" -> checked(true) { adapter ->
         if (scan != null || gatt != null) return@checked snapshot()
@@ -106,12 +173,40 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
         advance(Step.CONNECT)
       }
       "disconnect" -> finish("idle")
-      "playTest", "playMusic" -> if (id == activeId && speaker != null) checked(false) {
+      "playTest", "playMusic" -> if (id == activeId && speaker != null && !mic.active) checked(false) {
         speaker?.play(
           if (action == "playMusic") TalkieSpeakerTest.Track.MUSIC else TalkieSpeakerTest.Track.VOICE
         )
       }
-      "stopTest" -> if (id.isEmpty() || id == activeId) stopTest()
+      "stopTest" -> if (id.isEmpty() || id == activeId) stopSpeaker()
+      "startMic", "startRecording" -> if (id == activeId && speaker?.busy == false) checked(false) {
+        mic.start(asr, manual = action == "startRecording")
+      }
+      "finishRecording" -> if (id == activeId && mic.manual) checked(false) { mic.finishRecording() }
+      "stopMic" -> if ((id.isEmpty() || id == activeId) && mic.active) checked(false) {
+        mic.cancel()
+      }
+      "micThreshold" -> id.toIntOrNull()?.takeIf { it in -65..-10 }?.let {
+        threshold = it
+        prefs.edit().putInt(THRESHOLD, it).apply()
+        snapshot()
+      }
+      "clearMic" -> if (!mic.active) {
+        mic.reset()
+        showCaption("")
+        snapshot()
+      }
+      "saveAsr", "clearAsr" -> if (!mic.active) {
+        if (mic.text.isNotEmpty()) showCaption("")
+        val url = if (action == "clearAsr") "" else id.trim()
+        if (action == "saveAsr" && !TalkieAsr.valid(url)) mic.reset("invalid")
+        else {
+          asr = url
+          prefs.edit().putString(ASR, url).apply()
+          mic.reset()
+        }
+        snapshot()
+      }
       "testVolume" -> if (speaker != null) checked(false) {
         id.toIntOrNull()?.let { speaker?.adjust(it) }
       }
@@ -124,12 +219,22 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     }
   }
 
-  fun stopTest() {
+  private fun stopSpeaker() {
     if (speaker?.state == TalkieSpeakerTest.State.PLAYING) checked(false) { speaker?.stop() }
+  }
+
+  fun stopTest() {
+    afterCaption = null
+    stopSpeaker()
+    if (mic.active) checked(false) { mic.cancel() }
   }
 
   fun close() {
     cancelTimer()
+    main.removeCallbacks(captionTimeout)
+    interruptCaption()
+    captionWriting = false
+    mic.reset()
     speaker?.close()
     speaker = null
     val previous = gatt
@@ -346,8 +451,10 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     ) = onLink(link) {
       if (characteristic.uuid != DOWN) return@onLink
       if (!writeSucceeded(link, status)) return@onLink
-      if (step == Step.CONNECTED) speaker?.written()
-      else if (step == Step.HELLO) {
+      if (step == Step.CONNECTED) {
+        if (captionWriting) nextCaptionPacket()
+        else if (!mic.written()) speaker?.written()
+      } else if (step == Step.HELLO) {
         if (ready) connected(link) else advance(Step.READY)
       }
     }
@@ -367,12 +474,18 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   }
 
   private fun notification(link: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-    // Ignore microphone frames on the Bluetooth thread.
-    if (characteristic.uuid != UP || value.size !in 1..16) return
+    if (characteristic.uuid != UP || value.isEmpty()) return
+    if (value.size > 16 || value[0] == 0xa0.toByte()) {
+      main.post { if (link === gatt && step == Step.CONNECTED) mic.frame(value, threshold) }
+      return
+    }
     val message = value.toString(Charsets.US_ASCII)
     onLink(link) {
-      if (step == Step.CONNECTED) speaker?.received(message)
-      else if (message == "READY") {
+      if (step == Step.CONNECTED) {
+        if (message == "START" || message == "BREAK") interruptCaption()
+        mic.received(message)
+        speaker?.received(message)
+      } else if (message == "READY") {
         // Some phones deliver the notification before acknowledging the HELLO write.
         if (step == Step.HELLO) ready = true
         else if (step == Step.READY) connected(link)

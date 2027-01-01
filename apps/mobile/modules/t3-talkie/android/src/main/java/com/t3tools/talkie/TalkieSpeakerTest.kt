@@ -34,6 +34,8 @@ internal class TalkieSpeakerTest(
     private set
   var state = State.IDLE
     private set
+  val busy get() = pending != null ||
+    state == State.PLAYING || state == State.STOPPING || state == State.RECORDING
 
   private fun update(next: State) {
     state = next
@@ -53,9 +55,7 @@ internal class TalkieSpeakerTest(
   }
 
   fun play(selected: Track = Track.VOICE) {
-    if (volume == 0 || pending != null ||
-      state == State.PLAYING || state == State.STOPPING || state == State.RECORDING
-    ) return
+    if (volume == 0 || busy) return
     track = selected
     stream = try {
       DataInputStream(open(track.asset).buffered())
