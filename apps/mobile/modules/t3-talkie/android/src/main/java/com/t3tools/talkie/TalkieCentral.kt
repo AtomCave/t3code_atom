@@ -26,6 +26,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.provider.Settings
 import java.util.UUID
 import org.json.JSONArray
@@ -35,7 +36,6 @@ private val SERVICE = UUID.fromString("5f410000-f7c1-4aaa-a4f4-d0c21be70001")
 private val UP = UUID.fromString("5f410001-f7c1-4aaa-a4f4-d0c21be70001")
 private val DOWN = UUID.fromString("5f410002-f7c1-4aaa-a4f4-d0c21be70001")
 private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
-private val READY = "READY".toByteArray()
 private const val SAVED = "readyAddress"
 private const val MIN_MTU = 166 + 3
 private const val MAX_DEVICES = 24
@@ -59,6 +59,7 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   private var ready = false
   private var watching = false
   private var timer: Runnable? = null
+  private var speaker: TalkieSpeakerTest? = null
 
   fun publish() {
     if (watching) checked(scan != null) { snapshot() } else snapshot()
@@ -70,8 +71,15 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     for ((id, rssi) in devices) {
       items.put(JSONObject().put("id", id).put("rssi", rssi))
     }
-    emit(JSONObject().put("status", status).put("devices", items)
-      .put("savedId", savedId).put("activeId", activeId).toString())
+    val json = JSONObject().put("status", status).put("devices", items)
+      .put("savedId", savedId).put("activeId", activeId)
+    speaker?.let {
+      json.put("audio", JSONObject()
+        .put("volume", it.volume)
+        .put("playback", it.state.name.lowercase())
+        .put("track", it.track.name.lowercase()))
+    }
+    emit(json.toString())
   }
 
   fun command(action: String, id: String) {
@@ -98,6 +106,15 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
         advance(Step.CONNECT)
       }
       "disconnect" -> finish("idle")
+      "playTest", "playMusic" -> if (id == activeId && speaker != null) checked(false) {
+        speaker?.play(
+          if (action == "playMusic") TalkieSpeakerTest.Track.MUSIC else TalkieSpeakerTest.Track.VOICE
+        )
+      }
+      "stopTest" -> if (id.isEmpty() || id == activeId) stopTest()
+      "testVolume" -> if (speaker != null) checked(false) {
+        id.toIntOrNull()?.let { speaker?.adjust(it) }
+      }
       "forget" -> {
         val disconnect = savedId.isNotEmpty() && savedId == activeId
         savedId = ""
@@ -107,8 +124,14 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     }
   }
 
+  fun stopTest() {
+    if (speaker?.state == TalkieSpeakerTest.State.PLAYING) checked(false) { speaker?.stop() }
+  }
+
   fun close() {
     cancelTimer()
+    speaker?.close()
+    speaker = null
     val previous = gatt
     gatt = null
     activeId = ""
@@ -321,9 +344,12 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
       characteristic: BluetoothGattCharacteristic,
       status: Int
     ) = onLink(link) {
-      if (step != Step.HELLO || characteristic.uuid != DOWN) return@onLink
+      if (characteristic.uuid != DOWN) return@onLink
       if (!writeSucceeded(link, status)) return@onLink
-      if (ready) connected(link) else advance(Step.READY)
+      if (step == Step.CONNECTED) speaker?.written()
+      else if (step == Step.HELLO) {
+        if (ready) connected(link) else advance(Step.READY)
+      }
     }
 
     @Deprecated("Used on Android 12 and earlier")
@@ -341,11 +367,16 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   }
 
   private fun notification(link: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-    if (characteristic.uuid != UP || !value.contentEquals(READY)) return
+    // Ignore microphone frames on the Bluetooth thread.
+    if (characteristic.uuid != UP || value.size !in 1..16) return
+    val message = value.toString(Charsets.US_ASCII)
     onLink(link) {
-      // Some phones deliver the notification before acknowledging the HELLO write.
-      if (step == Step.HELLO) ready = true
-      else if (step == Step.READY) connected(link)
+      if (step == Step.CONNECTED) speaker?.received(message)
+      else if (message == "READY") {
+        // Some phones deliver the notification before acknowledging the HELLO write.
+        if (step == Step.HELLO) ready = true
+        else if (step == Step.READY) connected(link)
+      }
     }
   }
 
@@ -355,6 +386,17 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     step = Step.CONNECTED
     savedId = activeId
     prefs.edit().putString(SAVED, savedId).apply()
+    speaker = TalkieSpeakerTest(
+      open = { app.assets.open(it) },
+      now = SystemClock::uptimeMillis,
+      send = { data, streaming ->
+        schedule(2_000) { finish("timeout") }
+        write(link, data, streaming)
+      },
+      schedule = ::schedule,
+      cancelTimer = ::cancelTimer,
+      publish = { snapshot() },
+    )
     snapshot("connected")
   }
 
@@ -396,12 +438,17 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     }
   }
 
-  @Suppress("DEPRECATION")
   private fun hello(link: BluetoothGatt) {
-    val down = link.getService(SERVICE)?.getCharacteristic(DOWN) ?: return finish("incompatible")
     advance(Step.HELLO)
-    val value = "HELLO".toByteArray()
-    val type = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+    write(link, "HELLO".toByteArray(), false)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun write(link: BluetoothGatt, value: ByteArray, streaming: Boolean) {
+    val down = link.getService(SERVICE)?.getCharacteristic(DOWN) ?: return finish("incompatible")
+    val type = if (streaming && down.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) {
+      BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+    } else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
     if (Build.VERSION.SDK_INT >= 33) {
       sent(link.writeCharacteristic(down, value, type))
     } else {

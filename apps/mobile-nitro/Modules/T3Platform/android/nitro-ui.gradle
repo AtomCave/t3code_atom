@@ -1,5 +1,7 @@
 android.sourceSets.main.java.srcDir(new File(rootProject.projectDir,
   "../../mobile/modules/t3-talkie/android/src/main/java/com/t3tools/talkie"))
+android.sourceSets.main.assets.srcDir(new File(rootProject.projectDir,
+  "../../mobile/modules/t3-talkie/android/src/main/assets"))
 
 dependencies {
   implementation("com.squareup.okhttp3:okhttp:4.12.0")

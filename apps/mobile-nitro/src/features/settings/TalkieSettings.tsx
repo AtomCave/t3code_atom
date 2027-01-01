@@ -11,7 +11,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
-import { ActionRow, SettingsPage } from "./controls.tsx";
+import { ActionRow, SettingsPage, SliderRow } from "./controls.tsx";
 
 const icons = {
   scan: "magnifyingglass",
@@ -28,10 +28,14 @@ export function TalkieSettings() {
   useEffect(() => {
     const platform = t3Platform();
     platform.setTalkieListener((json) => setState(parseTalkieState(json)));
-    return () => platform.setTalkieListener(undefined);
+    return () => {
+      platform.setTalkieListener(undefined);
+      platform.talkieCommand("stopTest", "");
+    };
   }, []);
 
   const view = talkieView(state);
+  const { audio } = view;
   return (
     <SettingsPage>
       <GroupedSection
@@ -60,6 +64,36 @@ export function TalkieSettings() {
           />
         ))}
       </GroupedSection>
+      {audio ? (
+        <GroupedSection
+          title={m(audio.title)}
+          {...(audio.hint ? { footer: m(audio.hint) } : {})}
+          problem={audio.problem ? m(audio.problem) : undefined}
+          separated
+        >
+          <SliderRow
+            icon="waveform"
+            label={m(audio.volumeLabel)}
+            value={audio.volume}
+            valueLabel={audio.valueLabel}
+            min={audio.min}
+            max={audio.max}
+            step={audio.step}
+            onChange={(value) => t3Platform().talkieCommand("testVolume", String(value))}
+          />
+          {audio.rows.map((row) => (
+            <ActionRow
+              key={row.key}
+              icon={row.action === "stopTest" ? "stop.fill" : "play.fill"}
+              title={m(row.label)}
+              line={row.detail || undefined}
+              destructive={row.action === "stopTest"}
+              disabled={row.disabled}
+              onPress={() => t3Platform().talkieCommand(row.action, state.activeId)}
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
     </SettingsPage>
   );
 }

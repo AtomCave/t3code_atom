@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { talkieSearchTerms } from "@t3tools/client-runtime/talkie";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -430,7 +431,7 @@ function settingsSections(input: {
           id: "hardware",
           icon: "cpu",
           title: m(msg("Hardware")),
-          terms: ["BLE", "AI Talkie", msg("Bluetooth"), msg("BLE connections")],
+          terms: talkieSearchTerms,
           open: openPage("Hardware"),
         },
       ],

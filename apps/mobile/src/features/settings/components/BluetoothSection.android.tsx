@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, PermissionsAndroid, Platform, View } from "react-native";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
+import { SliderRow } from "../../../components/ui/SliderRow";
 import { SettingsSection } from "./SettingsSection";
 
 interface TalkieModule {
@@ -20,7 +21,10 @@ interface TalkieModule {
 
 const native = requireOptionalNativeModule<TalkieModule>("T3Talkie");
 
-async function execute({ action, id }: TalkieAction) {
+async function execute(
+  action: TalkieAction["action"] | "testVolume" | "playTest" | "playMusic" | "stopTest",
+  id: string,
+) {
   if (action === "settings") return Linking.openSettings();
   const { BLUETOOTH_CONNECT, BLUETOOTH_SCAN, ACCESS_FINE_LOCATION } =
     PermissionsAndroid.PERMISSIONS;
@@ -55,34 +59,73 @@ export function BluetoothSection() {
       setState(parseTalkieState(snapshot)),
     );
     void native.publish().catch(() => setState({ ...initialTalkieState, status: "failed" }));
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      void native.command("stopTest", "").catch(() => undefined);
+    };
   }, []);
 
   const view = talkieView(native ? state : { ...initialTalkieState, status: "unsupported" });
+  const { audio } = view;
+  function send(action: Parameters<typeof execute>[0], id: string) {
+    void execute(action, id).catch(() => setState({ ...state, status: "failed" }));
+  }
   return (
-    <SettingsSection
-      title={gt`BLE connections`}
-      separated
-      {...(view.hint ? { footer: m(view.hint) } : {})}
-    >
-      <View accessibilityLiveRegion="polite">
-        <ListRowLayout
-          icon={view.connected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"}
-          label={view.title}
-          description={m(view.message)}
-          accessory={view.busy ? <ActivityIndicator size="small" /> : null}
-        />
-      </View>
-      {view.actions.map((item) => (
-        <ListRow
-          key={item.action + item.id}
-          icon={icons[item.action]}
-          label={m(item.label)}
-          {...(item.detail ? { description: item.detail } : {})}
-          tone={item.action === "forget" ? "danger" : "default"}
-          onPress={() => void execute(item).catch(() => setState({ ...state, status: "failed" }))}
-        />
-      ))}
-    </SettingsSection>
+    <>
+      <SettingsSection
+        title={gt`BLE connections`}
+        separated
+        {...(view.hint ? { footer: m(view.hint) } : {})}
+      >
+        <View accessibilityLiveRegion="polite">
+          <ListRowLayout
+            icon={view.connected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right"}
+            label={view.title}
+            description={m(view.message)}
+            accessory={view.busy ? <ActivityIndicator size="small" /> : null}
+          />
+        </View>
+        {view.actions.map((item) => (
+          <ListRow
+            key={item.action + item.id}
+            icon={icons[item.action]}
+            label={m(item.label)}
+            {...(item.detail ? { description: item.detail } : {})}
+            tone={item.action === "forget" ? "danger" : "default"}
+            onPress={() => send(item.action, item.id)}
+          />
+        ))}
+      </SettingsSection>
+      {audio ? (
+        <SettingsSection
+          title={m(audio.title)}
+          separated
+          {...(audio.hint ? { footer: m(audio.hint) } : {})}
+          problem={audio.problem ? m(audio.problem) : undefined}
+        >
+          <SliderRow
+            icon="speaker.wave.2"
+            label={m(audio.volumeLabel)}
+            valueLabel={audio.valueLabel}
+            min={audio.min}
+            max={audio.max}
+            step={audio.step}
+            value={audio.volume}
+            onChange={(value) => send("testVolume", String(value))}
+          />
+          {audio.rows.map((row) => (
+            <ListRow
+              key={row.key}
+              icon={row.action === "stopTest" ? "stop.fill" : "play.fill"}
+              tone={row.action === "stopTest" ? "danger" : "default"}
+              label={m(row.label)}
+              {...(row.detail ? { description: row.detail } : {})}
+              disabled={row.disabled}
+              onPress={() => send(row.action, state.activeId)}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+    </>
   );
 }

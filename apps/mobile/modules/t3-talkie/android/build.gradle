@@ -9,3 +9,7 @@ version = '0.0.0'
 android {
   namespace 'expo.modules.t3talkie'
 }
+
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+}

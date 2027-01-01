@@ -31,6 +31,10 @@ object AndroidTalkie : DefaultLifecycleObserver {
     if (pending != null) finishRequest() else central?.publish()
   }
 
+  override fun onPause(owner: LifecycleOwner) {
+    central?.stopTest()
+  }
+
   override fun onDestroy(owner: LifecycleOwner) {
     launcher = null
     // Nitro retains its JS session when Android recreates the activity.

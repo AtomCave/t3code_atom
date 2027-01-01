@@ -1,4 +1,5 @@
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { talkieSearchTerms } from "@t3tools/client-runtime/talkie";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
@@ -107,7 +108,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`new line`,
     msg({ context: "settings search keyword" })`hardware keyboard`,
   ],
-  SettingsHardware: ["BLE", "AI Talkie", msg("Bluetooth"), msg("BLE connections")],
+  SettingsHardware: talkieSearchTerms,
   SettingsVoice: [
     msg("Model memory"),
     msg("Unload now"),

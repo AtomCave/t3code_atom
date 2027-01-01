@@ -175,6 +175,80 @@ export function ChoiceRow(props: {
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
 }
 
+export function SliderRow(props: {
+  readonly icon: string;
+  readonly label: string;
+  readonly value: number;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly valueLabel: string;
+  readonly onChange: (value: number) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const fraction =
+    props.max > props.min
+      ? Math.max(0, Math.min(1, (props.value - props.min) / (props.max - props.min)))
+      : 0;
+  const stepButton = (direction: -1 | 1) => {
+    const raw = props.value + direction * props.step;
+    const snapped = Math.round(raw / props.step) * props.step;
+    const clamped = Math.max(props.min, Math.min(props.max, Number(snapped.toFixed(2))));
+    const disabled = clamped === props.value;
+    return (
+      <Pressable
+        accessibilityTitle={
+          direction === -1
+            ? m(msg`Decrease ${{ label: props.label }}`)
+            : m(msg`Increase ${{ label: props.label }}`)
+        }
+        disabled={disabled}
+        onPress={() => props.onChange(clamped)}
+        layout={{ padding: 7, margin: -7 }}
+      >
+        <View
+          layout={{ width: 34, height: 34, alignItems: "center", justifyContent: "center" }}
+          style={{ background: theme.subtle, cornerRadius: 17, opacity: disabled ? 0.4 : 1 }}
+        >
+          <Icon name={direction === -1 ? "minus" : "plus"} size={14} color={theme.foreground} />
+        </View>
+      </Pressable>
+    );
+  };
+  return (
+    <View
+      layout={{ gap: 10, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
+    >
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <Icon name={props.icon} size={20} color={theme.icon} />
+        <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+          {props.label}
+        </Text>
+        <Text fontSize={15} color={theme.muted}>
+          {props.valueLabel}
+        </Text>
+      </View>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        {stepButton(-1)}
+        <View
+          layout={{ flex: 1, height: 6, flexDirection: "row", overflow: "hidden" }}
+          style={{ background: theme.subtleStrong, cornerRadius: 3 }}
+        >
+          {fraction > 0 ? (
+            <View
+              layout={{ flex: fraction }}
+              style={{ background: theme.primary, cornerRadius: 3 }}
+            />
+          ) : null}
+          {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
+        </View>
+        {stepButton(1)}
+      </View>
+    </View>
+  );
+}
+
 /** A row with a switch. `null` reads as mixed or unknown. */
 export function ToggleRow(props: {
   readonly title: string;

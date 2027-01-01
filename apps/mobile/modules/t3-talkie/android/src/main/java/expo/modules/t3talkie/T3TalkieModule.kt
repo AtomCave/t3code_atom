@@ -26,6 +26,10 @@ class T3TalkieModule : Module() {
       central.value.command(action, id)
     }.runOnQueue(Queues.MAIN)
 
+    OnActivityEntersBackground {
+      if (central.isInitialized()) central.value.stopTest()
+    }
+
     OnDestroy {
       Handler(Looper.getMainLooper()).post {
         if (central.isInitialized()) central.value.close()
