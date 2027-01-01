@@ -34,7 +34,8 @@ internal class TalkieSpeakerTest(
     private set
   var state = State.IDLE
     private set
-  val busy get() = pending != null ||
+  val writing get() = pending != null
+  val busy get() = writing ||
     state == State.PLAYING || state == State.STOPPING || state == State.RECORDING
 
   private fun update(next: State) {

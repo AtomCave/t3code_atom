@@ -1,6 +1,6 @@
 package com.t3tools.talkie
 
-/** Owns the BLE link from the MIC write until both ABORT and MIC:OFF have arrived. */
+/** Captures one button press (START/END) or one app-initiated test (MIC:ON/MIC:OFF). */
 internal class TalkieMicTest(
   private val send: (String) -> Unit,
   private val schedule: (Long, () -> Unit) -> Unit,
@@ -10,6 +10,8 @@ internal class TalkieMicTest(
   private val publish: () -> Unit,
   private val post: (() -> Unit) -> Unit,
   private val onTranscript: (String) -> Unit = {},
+  private val onStatus: (String) -> Unit = {},
+  private val onButtonStopped: () -> Unit = {},
   private val transcribe: (String, ByteArray, (String, String) -> Unit) -> (() -> Unit) =
     TalkieAsr::transcribe,
 ) {
@@ -18,6 +20,7 @@ internal class TalkieMicTest(
   private var gate: TalkieMicGate? = null
   private var pending: String? = null
   private var opened = false
+  private var button = false
   private var abortSent = false
   private var stopped = false
   private var ending: End? = null
@@ -29,7 +32,7 @@ internal class TalkieMicTest(
   private var generation = 0
 
   val active get() = gate != null || phase == "transcribing"
-  val manual get() = gate?.manual == true
+  val manual get() = !button && gate?.manual == true
   val level get() = gate?.level ?: -90
   var phase = "idle"
     private set
@@ -48,6 +51,7 @@ internal class TalkieMicTest(
     gate = null
     pending = null
     opened = false
+    button = false
     abortSent = false
     stopped = false
     ending = null
@@ -80,7 +84,7 @@ internal class TalkieMicTest(
   fun written(): Boolean {
     val command = pending ?: return false
     pending = null
-    if (stopped || (command == "ABORT" && !opened)) finish()
+    if (stopped || (command == "ABORT" && (!opened || button))) finish()
     else if (command == "MIC") {
       if (opened) watch()
       else schedule(2_500) { end(End.UNSUPPORTED) }
@@ -97,21 +101,41 @@ internal class TalkieMicTest(
     }
   }
 
-  fun received(message: String) {
-    if (gate == null) return
-    when (message) {
-      "MIC:ON" -> if (!opened && !stopped) {
-        opened = true
-        started = now()
-        lastFrame = started
-        lastUpdate = started
-        phase = if (manual) "capturing" else "listening"
-        publish()
-        if (pending == null) watch()
+  private fun open() {
+    opened = true
+    started = now()
+    lastFrame = started
+    lastUpdate = started
+    phase = if (gate?.manual == true) "capturing" else "listening"
+    publish()
+    if (pending == null) watch()
+  }
+
+  fun received(message: String, buttonUrl: String? = null) {
+    if (message == "START" && buttonUrl != null && pending == null) {
+      reset()
+      address = buttonUrl
+      button = true
+      gate = TalkieMicGate(manual = true)
+      return open()
+    }
+    val input = gate ?: return
+    if (button && message.startsWith("END:")) {
+      stopped = true
+      if (ending == null) {
+        ending = if (input.packets > 0 && message == "END:${input.packets}") End.PHRASE else End.FAILURE
       }
+      if (pending == null) finish()
+      return
+    }
+    when (message) {
+      "MIC:ON" -> if (!opened && !stopped) open()
       "MIC:OFF", "START", "BREAK", "CANCEL" -> {
         stopped = true
-        if (ending != End.CANCEL && (message != "MIC:OFF" || !opened)) ending = End.FAILURE
+        if (ending != End.CANCEL) {
+          if (message != "MIC:OFF" || !opened || button) ending = End.FAILURE
+          else if (ending == null && input.nearDeadline) ending = End.PHRASE
+        }
         if (pending == null) finish()
       }
     }
@@ -120,6 +144,7 @@ internal class TalkieMicTest(
   fun frame(data: ByteArray, threshold: Int) {
     val input = gate ?: return
     if (!opened || stopped || ending != null) return
+    if (input.atLimit) return end(End.FAILURE)
     lastFrame = now()
     val done = try {
       input.accept(data, threshold)
@@ -127,6 +152,8 @@ internal class TalkieMicTest(
       return end(End.FAILURE)
     }
     durationMs = input.durationMs
+    // At 3,000 packets the device closes the stream itself. Wait for END:n or MIC:OFF.
+    if (input.atLimit) return publish()
     if (done) return end(End.PHRASE)
     val next = if (input.capturing) "capturing" else "listening"
     if (lastFrame - lastUpdate >= 100 || phase != next) {
@@ -152,6 +179,7 @@ internal class TalkieMicTest(
       if (pending == null && opened && !stopped) write("ABORT")
     } else if (phase == "transcribing") {
       reset()
+      onTranscript("")
       publish()
     }
   }
@@ -160,11 +188,13 @@ internal class TalkieMicTest(
     cancelTimer()
     val input = gate ?: return
     gate = null
+    if (button) onButtonStopped()
+    button = false
     when (ending) {
       End.CANCEL -> reset()
       End.UNSUPPORTED -> reset("unsupported")
       End.FAILURE -> reset("capture")
-      // A device timeout can cut speech short. Only the gate or an explicit finish can submit.
+      // An unexpected early stop must never submit a partial recording.
       null -> reset(if (input.capturing) "capture" else "quiet")
       End.PHRASE -> {
         val pcm = input.finish()
@@ -174,6 +204,7 @@ internal class TalkieMicTest(
         else {
           phase = "transcribing"
           val session = generation
+          onStatus("BUSY")
           cancelUpload = transcribe(address, pcm) { result, problem ->
             post {
               if (session != generation || phase != "transcribing") return@post
@@ -183,11 +214,14 @@ internal class TalkieMicTest(
               phase = if (problem.isEmpty()) "done" else "error"
               publish()
               if (problem.isEmpty() && result.isNotBlank()) onTranscript(result)
+              else onStatus(if (problem == "noSpeech") "QUIET" else "FAIL")
             }
           }
         }
       }
     }
+    if (phase == "done" && address.isEmpty()) onStatus("NONE")
+    if (phase == "error") onStatus(if (issue == "quiet") "QUIET" else "FAIL")
     publish()
   }
 }

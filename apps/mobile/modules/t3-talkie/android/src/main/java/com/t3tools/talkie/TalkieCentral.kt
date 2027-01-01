@@ -69,9 +69,10 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   private val captionPackets = ArrayDeque<ByteArray>()
   private var captionWriting = false
   private var afterCaption: String? = null
+  private var deferredMic: String? = null
   private val captionTimeout = Runnable { finish("timeout") }
   private val mic = TalkieMicTest(
-    send = { command -> checked(false) { gatt?.let { write(it, command.toByteArray(), false) } } },
+    send = ::sendMic,
     schedule = { delay, task ->
       cancelMicTimer()
       micTimer = Runnable { checked(false) { task() } }.also { main.postDelayed(it, delay) }
@@ -82,12 +83,25 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     publish = { snapshot() },
     post = { task -> main.post { task() } },
     onTranscript = ::showCaption,
+    onStatus = { status -> display(listOf("ASR:$status".toByteArray())) },
+    onButtonStopped = { speaker?.received("CANCEL") },
   )
+
+  private fun sendMic(command: String) {
+    // A hardware press can interrupt the last display or speaker write before its GATT ack.
+    if (captionWriting || speaker?.writing == true) deferredMic = command
+    else checked(false) { gatt?.let { write(it, command.toByteArray(), false) } }
+  }
 
   private fun showCaption(text: String) {
     if (step != Step.CONNECTED || speaker?.busy != false || mic.active) return
+    display(TalkieCaption.packets(text))
+  }
+
+  private fun display(packets: List<ByteArray>) {
+    if (step != Step.CONNECTED || speaker?.busy != false) return
     captionPackets.clear()
-    captionPackets.addAll(TalkieCaption.packets(text))
+    captionPackets.addAll(packets)
     if (!captionWriting) checked(false) { nextCaptionPacket() }
   }
 
@@ -234,6 +248,7 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     main.removeCallbacks(captionTimeout)
     interruptCaption()
     captionWriting = false
+    deferredMic = null
     mic.reset()
     speaker?.close()
     speaker = null
@@ -453,7 +468,12 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
       if (!writeSucceeded(link, status)) return@onLink
       if (step == Step.CONNECTED) {
         if (captionWriting) nextCaptionPacket()
-        else if (!mic.written()) speaker?.written()
+        else if (speaker?.writing == true) speaker?.written()
+        else mic.written()
+        deferredMic?.let {
+          deferredMic = null
+          sendMic(it)
+        }
       } else if (step == Step.HELLO) {
         if (ready) connected(link) else advance(Step.READY)
       }
@@ -483,8 +503,8 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     onLink(link) {
       if (step == Step.CONNECTED) {
         if (message == "START" || message == "BREAK") interruptCaption()
-        mic.received(message)
         speaker?.received(message)
+        mic.received(message, asr)
       } else if (message == "READY") {
         // Some phones deliver the notification before acknowledging the HELLO write.
         if (step == Step.HELLO) ready = true

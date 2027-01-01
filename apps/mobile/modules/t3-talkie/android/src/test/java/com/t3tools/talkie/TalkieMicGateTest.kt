@@ -77,11 +77,11 @@ class TalkieMicGateTest {
 
   @Test
   fun totalLengthIsBoundedEvenWithContinuousLoudInput() {
-    repeat(999) { assertFalse(feed(86, -16000)) }
+    repeat(2999) { assertFalse(feed(86, -16000)) }
     assertTrue(feed(86, -16000))
     assertFalse(feed(86, -16000))
-    assertEquals(20_000, gate.durationMs)
-    assertEquals(640_000, gate.finish().size)
+    assertEquals(60_000, gate.durationMs)
+    assertEquals(1_920_000, gate.finish().size)
   }
 
   @Test

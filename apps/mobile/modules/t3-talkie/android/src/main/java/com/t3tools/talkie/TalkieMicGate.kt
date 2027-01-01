@@ -3,6 +3,8 @@ package com.t3tools.talkie
 import kotlin.math.log10
 import kotlin.math.roundToInt
 
+internal const val RECORD_SECONDS = 60
+
 /** One continuous MIC stream. Each BLE packet is a self-contained 20 ms IMA block. */
 internal class TalkieMicGate(val manual: Boolean = false) {
   private companion object {
@@ -14,7 +16,7 @@ internal class TalkieMicGate(val manual: Boolean = false) {
     const val MIN_SPEECH = 160 / FRAME_MS
     const val RELEASE = 700 / FRAME_MS
     const val TAIL = 160 / FRAME_MS
-    const val LIMIT = 20_000 / FRAME_MS
+    const val LIMIT = RECORD_SECONDS * 1000 / FRAME_MS
     val steps = intArrayOf(
       7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
       73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
@@ -37,6 +39,10 @@ internal class TalkieMicGate(val manual: Boolean = false) {
 
   val level: Int get() = db
   val durationMs: Int get() = frames * FRAME_MS
+  val packets: Int get() = sequence
+  val atLimit: Boolean get() = sequence >= LIMIT
+  // The peripheral's wall-clock deadline may expire just before the last I2S block.
+  val nearDeadline: Boolean get() = sequence >= LIMIT - 1000 / FRAME_MS
   val capturing: Boolean get() = frames > 0 && !done
 
   fun accept(frame: ByteArray, threshold: Int): Boolean {

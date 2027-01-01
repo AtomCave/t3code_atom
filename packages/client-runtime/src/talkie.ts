@@ -72,7 +72,7 @@ const State = Schema.Struct({
 
 type TalkieState = typeof State.Type;
 
-export const initialTalkieState: TalkieState = {
+const initialTalkieState: TalkieState = {
   status: "idle",
   devices: [],
   savedId: "",
@@ -81,7 +81,7 @@ export const initialTalkieState: TalkieState = {
 
 const decodeState = Schema.decodeUnknownOption(Schema.fromJsonString(State));
 
-export function parseTalkieState(json: string): TalkieState {
+function parseTalkieState(json: string): TalkieState {
   return Option.getOrElse(decodeState(json), () => ({
     ...initialTalkieState,
     status: "failed" as const,
@@ -147,15 +147,17 @@ export const talkieMicCopy = {
   transcribe: msg("Start and transcribe"),
   record: msg("Start recording"),
   finish: msg("Finish recording"),
-  manual: msg("Manual recording ignores the threshold and stops after 20 seconds."),
+  manual: msg("Manual recording ignores the threshold and stops after 60 seconds."),
   cancel: msg("Cancel"),
   auto: msg(
-    "Speak above the threshold. Recording stops after 0.7 seconds of silence or 20 seconds in total.",
+    "Speak above the threshold. Recording stops after 0.7 seconds of silence or 60 seconds in total.",
   ),
   offline: msg(
     "For a transcript, save a server address under Local speech recognition below. Otherwise, audio stays on this phone.",
   ),
-  upload: msg("Starting a test sends one phrase to the configured server for transcription."),
+  upload: msg(
+    "After you release the talk button or finish recording, the app sends the entire clip to this server for transcription.",
+  ),
   clear: msg("Clear result"),
   copy: msg("Copy text"),
   asr: msg("Local speech recognition"),
@@ -337,7 +339,8 @@ function micMeter(mic: typeof Mic.Type | undefined) {
   if (!mic) return null;
   const { phase, level, threshold, durationMs } = mic;
   const measuring = phase === "listening" || phase === "capturing";
-  const elapsed = `0:${String(Math.floor(durationMs / 1000)).padStart(2, "0")}`;
+  const seconds = Math.floor(durationMs / 1000);
+  const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   const reading = measuring ? `${Math.round(level)} dBFS` : "";
   const percent = (db: number) => `${((db + 90) / 90) * 100}%` as const;
   return {
@@ -354,7 +357,7 @@ function deviceName(id: string) {
   return id ? `${DEVICE_NAME} · ${id.slice(-5)}` : DEVICE_NAME;
 }
 
-export function talkieView({ status, activeId, savedId, devices, audio, mic }: TalkieState) {
+function talkieView({ status, activeId, savedId, devices, audio, mic }: TalkieState) {
   const pending = status === "connecting" || status === "pairing" || status === "handshake";
   const scanning = status === "scanning";
   const connected = status === "connected";

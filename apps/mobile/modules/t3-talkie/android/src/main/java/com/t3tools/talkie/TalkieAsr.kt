@@ -63,7 +63,7 @@ internal object TalkieAsr {
     complete: (text: String, issue: String) -> Unit,
   ): () -> Unit {
     val request = request(url, pcm)
-    if (request == null || pcm.isEmpty() || pcm.size % 2 != 0 || pcm.size > SAMPLE_RATE * 2 * 20) {
+    if (request == null || pcm.isEmpty() || pcm.size % 2 != 0 || pcm.size > SAMPLE_RATE * 2 * RECORD_SECONDS) {
       complete("", if (request == null) "invalid" else "capture")
       return {}
     }
