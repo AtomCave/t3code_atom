@@ -34,6 +34,7 @@ import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayou
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
+import { installTalkie } from "./features/voice/talkie.ts";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
@@ -188,7 +189,9 @@ export function App() {
     const stopIdleThreadPages = installIdleThreadPages();
     const stopLocalAgentNotifications = installLocalAgentNotifications();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
+    const stopTalkie = installTalkie();
     return () => {
+      stopTalkie();
       stopMovedThreadDrafts();
       stopIdleThreadPages();
       stopLocalAgentNotifications?.();

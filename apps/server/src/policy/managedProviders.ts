@@ -424,6 +424,9 @@ export function makeManagedProviders(
       reviewGuideModelSelection: allowedSelection(settings, settings.reviewGuideModelSelection)
         ? settings.reviewGuideModelSelection
         : null,
+      talkieSummaryModelSelection: allowedSelection(settings, settings.talkieSummaryModelSelection)
+        ? settings.talkieSummaryModelSelection
+        : null,
       speechPostProcessingModelSelection: allowedSelection(
         settings,
         settings.speechPostProcessingModelSelection,

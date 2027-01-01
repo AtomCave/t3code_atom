@@ -305,6 +305,15 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "talkieBilling",
+        Effect.fn("environment.voice.talkieBilling")(function* (args) {
+          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
+          return yield* postProcessing.billing.pipe(
+            Effect.catch((error) => failEnvironmentInternal("internal_error", error)),
+          );
+        }),
+      )
+      .handle(
         "cloudKeys",
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.identifier);

@@ -723,6 +723,26 @@ describe("synchronized model preferences", () => {
   });
 });
 
+it("changes and resets the Talkie summary model and instructions independently of cleanup", () => {
+  const cleanup = createModelSelection(ProviderInstanceId.make("codex"), "model-a");
+  const summary = createModelSelection(ProviderInstanceId.make("fast"), "model-b");
+  const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+    speechPostProcessingModelSelection: cleanup,
+    talkieSummaryModelSelection: summary,
+    talkieSummaryPrompt: "先讲风险。",
+  });
+  expect(settings.talkieSummaryModelSelection).toEqual(summary);
+  expect(settings.talkieSummaryPrompt).toBe("先讲风险。");
+  expect(resolveSpeechPostProcessingModelSelection(settings)).toEqual(cleanup);
+  const reset = applyServerSettingsPatch(settings, {
+    talkieSummaryModelSelection: null,
+    talkieSummaryPrompt: "",
+  });
+  expect(reset.talkieSummaryModelSelection).toBeNull();
+  expect(reset.talkieSummaryPrompt).toBe("");
+  expect(reset.speechPostProcessingModelSelection).toEqual(cleanup);
+});
+
 describe("resolveSpeechPostProcessingModelSelection", () => {
   it("follows the text generation model until a usable cleanup model is set", () => {
     const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");

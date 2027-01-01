@@ -81,6 +81,7 @@ import {
   CloudSpeechApiKey,
   CloudSpeechError,
   CloudSpeechKeys,
+  TalkieBilling,
   CloudSpeechModelId,
   CloudSpeechModels,
   CloudSpeechProvider,
@@ -939,6 +940,13 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       payload: SpeechSynthesisModelRequest,
       success: SpeechSynthesisCatalog,
       error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("talkieBilling", "/api/voice/cloud/talkie-billing", {
+      headers: OptionalBearerHeaders,
+      success: TalkieBilling,
+      error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

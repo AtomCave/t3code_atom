@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import { makeCodexTextGeneration } from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../../apps/server/src/textGeneration/TranscriptionPostProcessing.ts";
+import { talkiePrompt, talkieSpeech } from "../../apps/server/src/speech/talkie.ts";
 import { cases } from "./cases.ts";
 import { makeOpenCodeTextGeneration } from "./opencode.ts";
 
@@ -73,15 +74,20 @@ await Effect.runPromise(
     const key = [];
     for (const fixture of fixtures) {
       const start = fixture.before.length;
-      const prompt = buildTranscriptionPostProcessingPrompt(
-        "instructions" in fixture ? fixture.instructions : DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-        fixture.transcript,
-        {
-          text: fixture.before + fixture.selection + fixture.after,
-          selection: { start, end: start + fixture.selection.length },
-        },
-        fixture.cue,
-      );
+      const prompt =
+        "answer" in fixture
+          ? talkiePrompt(fixture.answer)
+          : buildTranscriptionPostProcessingPrompt(
+              "instructions" in fixture
+                ? fixture.instructions
+                : DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
+              fixture.transcript,
+              {
+                text: fixture.before + fixture.selection + fixture.after,
+                selection: { start, end: start + fixture.selection.length },
+              },
+              fixture.cue,
+            );
       for (let sample = 1; sample <= samples; sample++) {
         const previous = baseline.find((row) => row.id === fixture.id && row.sample === sample);
         if (values.baseline && !previous)
@@ -99,7 +105,13 @@ await Effect.runPromise(
           })
           .pipe(Effect.result);
         const output = Result.isSuccess(generated)
-          ? { text: generated.success.transcription, passed: true }
+          ? {
+              text:
+                "answer" in fixture
+                  ? talkieSpeech(generated.success.transcription)
+                  : generated.success.transcription,
+              passed: true,
+            }
           : { error: generated.failure.message, passed: false };
         results.push({ id: fixture.id, sample, ...output });
         yield* Effect.log(

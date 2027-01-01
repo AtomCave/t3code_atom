@@ -25,6 +25,9 @@ import {
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
+  DEFAULT_TALKIE_SUMMARY_PROMPT,
+  DEFAULT_TALKIE_VOICE_ID,
+  DEFAULT_TALKIE_DOUBAO_VOICE_ID,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
   type SpeechAcceleration,
@@ -107,7 +110,7 @@ import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
 import {
@@ -122,6 +125,8 @@ import {
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { TalkieBillingRows } from "./TalkieBillingRows";
+import { SecretInput } from "./SecretInput";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
@@ -136,6 +141,7 @@ import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingResetButton,
   SettingsInertControl,
   SettingsPageContainer,
   SettingsRow,
@@ -146,7 +152,11 @@ import {
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
@@ -567,10 +577,270 @@ function ProjectDictionaryRow() {
   );
 }
 
-/** Cleanup runs on the draft's environment, so its model is an environment setting there. */
-function CleanupModelRow() {
+function DoubaoKeyRow() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const { targets } = useSettingsScope();
+  const configured = useScopedSettings((settings) =>
+    Boolean(settings.cloudSpeechCredentials.doubao),
+  );
+  const update = useUpdateScopedSettings();
+  const [draft, setDraft] = useState("");
+  const key = draft.trim();
+  const arkKey = key.startsWith("ark-");
+  const label = gt`Volcengine Speech API key`;
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["cloudSpeechCredentials"]}
+      {...setting("talkie-doubao-key")}
+      title={label}
+      description={
+        targets.length !== 1 ? (
+          gt`Select one environment to manage its API key.`
+        ) : (
+          <>
+            {gt`Use a key from the Doubao Speech console. Volcengine Ark keys won’t work.`}{" "}
+            <InlineButton
+              render={
+                <a
+                  href="https://console.volcengine.com/speech/new/setting/apikeys?projectName=default"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                />
+              }
+            >
+              <T>Get an API key</T>
+            </InlineButton>
+          </>
+        )
+      }
+    >
+      {targets.length === 1 && (
+        <form
+          className="flex w-full flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!key || arkKey) return;
+            update({ cloudSpeechCredentials: { doubao: key } });
+            setDraft("");
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <SecretInput
+              aria-label={label}
+              aria-invalid={arkKey}
+              configured={configured}
+              value={draft}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+            />
+            {configured && !key ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => update({ cloudSpeechCredentials: { doubao: "" } })}
+              >
+                <T>Remove key</T>
+              </Button>
+            ) : (
+              <Button type="submit" size="sm" disabled={!key || arkKey}>
+                <T>Save</T>
+              </Button>
+            )}
+          </div>
+          {arkKey && (
+            <p className="text-sm text-destructive" role="alert">
+              <T>This is an Ark key. Enter a Doubao Speech API key.</T>
+            </p>
+          )}
+        </form>
+      )}
+    </SettingsRow>
+  );
+}
+
+function TalkieSynthesisRows() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const { targets } = useSettingsScope();
+  const provider = useScopedSettings((settings) => settings.talkieTtsProvider);
+  const mixed = useScopedSettingsMixed(["talkieTtsProvider"]);
+  const update = useUpdateScopedSettings();
+  const label = gt`AI Talkie speech synthesis`;
+  const doubao = gt`Doubao Speech`;
+  return (
+    <>
+      <SettingsRow
+        serverScoped
+        settingKeys={["talkieTtsProvider"]}
+        {...setting("talkie-tts-provider")}
+        title={label}
+        description={gt`CosyVoice runs locally. Doubao sends the spoken summary to Volcengine and uses your API quota.`}
+        control={
+          <Select
+            value={mixed ? null : provider}
+            onValueChange={(value) => {
+              if (value === "cosyvoice" || value === "doubao") update({ talkieTtsProvider: value });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={label}>
+              <SelectValue>
+                {mixed ? gt`Mixed` : provider === "doubao" ? doubao : "CosyVoice"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="cosyvoice">CosyVoice</SelectItem>
+              <SelectItem value="doubao">{doubao}</SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {!mixed &&
+        (provider === "doubao" ? (
+          <>
+            <DoubaoKeyRow key={targets.map((target) => target.environmentId).join(",")} />
+            <TalkieVoiceRow field="talkieDoubaoVoiceId" />
+            {targets.length === 1 && targets[0] && (
+              <TalkieBillingRows
+                key={targets[0].environmentId}
+                environmentId={targets[0].environmentId}
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <TalkieVoiceRow field="talkieVoiceId" />
+            <TalkieVoiceRow field="talkieVoiceInstruction" />
+          </>
+        ))}
+    </>
+  );
+}
+
+function TalkieVoiceRow({
+  field: key,
+}: {
+  readonly field: "talkieVoiceInstruction" | "talkieVoiceId" | "talkieDoubaoVoiceId";
+}) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const instruction = key === "talkieVoiceInstruction";
+  const doubao = key === "talkieDoubaoVoiceId";
+  const saved = useScopedSettings((settings) => settings[key]);
+  const mixed = useScopedSettingsMixed([key]);
+  const { targets } = useSettingsScope();
+  const scope = targets.map((target) => target.environmentId).join(",");
+  const update = useUpdateScopedSettings();
+  const label = doubao
+    ? gt`Doubao voice ID`
+    : instruction
+      ? gt`CosyVoice instructions`
+      : gt`CosyVoice voice ID`;
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={[key]}
+      {...setting(
+        doubao ? "talkie-doubao-voice" : instruction ? "talkie-instruction" : "talkie-voice",
+      )}
+      title={label}
+      description={
+        doubao
+          ? gt`Use a Doubao TTS 3.0 voice ID or leave blank for Tuanzi.`
+          : instruction
+            ? gt`Leave blank for the voice's natural delivery.`
+            : gt`Local CosyVoice · 127.0.0.1:50000 · instruct`
+      }
+      resetAction={
+        mixed || saved ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset ${label}`}
+            onClick={() => update({ [key]: "" })}
+          />
+        ) : null
+      }
+    >
+      <Input
+        key={JSON.stringify([scope, mixed, saved])}
+        aria-label={label}
+        defaultValue={mixed ? "" : saved}
+        placeholder={
+          mixed
+            ? gt`Mixed`
+            : doubao
+              ? DEFAULT_TALKIE_DOUBAO_VOICE_ID
+              : instruction
+                ? ""
+                : DEFAULT_TALKIE_VOICE_ID
+        }
+        onBlur={(event) => {
+          const value = event.currentTarget.value.trim();
+          if (mixed ? value : value !== saved) update({ [key]: value });
+        }}
+      />
+    </SettingsRow>
+  );
+}
+
+function TalkiePromptRow() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const { targets } = useSettingsScope();
+  const saved = useScopedSettings((settings) => settings.talkieSummaryPrompt);
+  const mixed = useScopedSettingsMixed(["talkieSummaryPrompt"]);
+  const update = useUpdateScopedSettings();
+  const scope = targets.map((target) => target.environmentId).join(",");
+  const label = gt`AI Talkie summary prompt`;
+  const initial = mixed ? "" : saved || DEFAULT_TALKIE_SUMMARY_PROMPT;
+  const edited = useRef(false);
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["talkieSummaryPrompt"]}
+      {...setting("talkie-summary-prompt")}
+      title={label}
+      description={gt`Tell the model what to emphasize and how much detail to include. Longer summaries play in parts.`}
+      resetAction={
+        mixed || saved ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset AI Talkie summary prompt`}
+            onClick={() => update({ talkieSummaryPrompt: "" })}
+          />
+        ) : null
+      }
+    >
+      <div className="mt-3 pb-3">
+        <Textarea
+          key={`${scope}:${mixed}:${saved}`}
+          rows={7}
+          aria-label={label}
+          defaultValue={initial}
+          placeholder={
+            mixed ? gt`Mixed. Enter instructions to apply to all selected targets.` : undefined
+          }
+          onChange={() => {
+            edited.current = true;
+          }}
+          onBlur={(event) => {
+            if (!edited.current) return;
+            edited.current = false;
+            const value = event.currentTarget.value.trim();
+            const prompt = value === DEFAULT_TALKIE_SUMMARY_PROMPT ? "" : value;
+            if (mixed || prompt !== saved) update({ talkieSummaryPrompt: prompt });
+            if (!value) event.currentTarget.value = DEFAULT_TALKIE_SUMMARY_PROMPT;
+          }}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+function VoiceModelRow({ talkie = false }: { readonly talkie?: boolean }) {
+  const key = talkie ? "talkieSummaryModelSelection" : "speechPostProcessingModelSelection";
   const setting = useSearchableSetting();
   const gt = useGT();
+  const label = talkie ? gt`AI Talkie summary model` : gt`Cleanup model`;
   const {
     environment,
     connectedEnvironments,
@@ -590,22 +860,18 @@ function CleanupModelRow() {
     settings,
     providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
     projectId: null,
-    selections: [
-      settings.speechPostProcessingModelSelection,
-      settings.textGenerationModelSelection,
-    ],
+    selections: [settings[key], settings.textGenerationModelSelection],
   });
   const textGenerationProviders = targets.providers;
   const instanceEntries = targets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = settings.speechPostProcessingModelSelection !== null;
+  const dedicated = settings[key] !== null;
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
-      textGenerationModelSelection: resolveSpeechPostProcessingModelSelection(
-        settings,
-        textGenerationProviders,
-      ),
+      textGenerationModelSelection:
+        (talkie ? settings.talkieSummaryModelSelection : null) ??
+        resolveSpeechPostProcessingModelSelection(settings, textGenerationProviders),
     },
     textGenerationProviders,
   );
@@ -616,30 +882,30 @@ function CleanupModelRow() {
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(
-    "speechPostProcessingModelSelection",
-    settings,
-    instanceEntries,
-  );
+  const modelDisabledReason = useScopedModelDisabledReason(key, settings, instanceEntries);
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
       toastManager.add({
         type: "error",
-        title: gt`Cleanup model not saved`,
+        title: talkie ? gt`AI Talkie summary model not saved` : gt`Cleanup model not saved`,
         description: reason,
       });
       return;
     }
-    updateSettings({ speechPostProcessingModelSelection: next });
+    updateSettings({ [key]: next });
   };
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["speechPostProcessingModelSelection"]}
-      {...setting("speech-post-processing-model")}
-      title={gt`Cleanup model`}
-      description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
+      settingKeys={[key]}
+      {...setting(talkie ? "talkie-summary-model" : "speech-post-processing-model")}
+      title={label}
+      description={
+        talkie
+          ? gt`Choose a model to summarize replies before playback. When off, AI Talkie uses the cleanup model.`
+          : gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`
+      }
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
@@ -662,7 +928,7 @@ function CleanupModelRow() {
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                  settingLabel={gt`Cleanup model`}
+                  settingLabel={label}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
                     setModel(pickModelSelection(selection, instanceId, model))
@@ -686,9 +952,9 @@ function CleanupModelRow() {
               disabled={!dedicated && !hasProvider}
               onCheckedChange={(checked) =>
                 updateSettings({
-                  speechPostProcessingModelSelection: checked
+                  [key]: checked
                     ? separateModelSeed({
-                        key: "speechPostProcessingModelSelection",
+                        key,
                         targets: scopeTargets,
                         source: target,
                         settings,
@@ -699,7 +965,11 @@ function CleanupModelRow() {
                     : null,
                 })
               }
-              aria-label={gt`Use a separate cleanup model`}
+              aria-label={
+                talkie
+                  ? gt`Use a separate AI Talkie summary model`
+                  : gt`Use a separate cleanup model`
+              }
             />
           </div>
         )
@@ -2095,7 +2365,7 @@ export function VoiceSettingsPanel() {
                   </div>
                 ) : null}
               </SettingsRow>
-              {settingsScope !== null ? <CleanupModelRow /> : null}
+              {settingsScope !== null ? <VoiceModelRow /> : null}
               <SettingsRow
                 {...setting("speech-correction-word")}
                 title={gt`Correction cue`}
@@ -2121,6 +2391,13 @@ export function VoiceSettingsPanel() {
           ) : null}
         </AdvancedSettings>
       </SettingsSection>
+      {settingsScope !== null ? (
+        <SettingsSection {...subsection("ai-talkie")}>
+          <VoiceModelRow talkie />
+          <TalkiePromptRow />
+          <TalkieSynthesisRows />
+        </SettingsSection>
+      ) : null}
       <ReadAloudSettingsSection />
     </SettingsPageContainer>
   );

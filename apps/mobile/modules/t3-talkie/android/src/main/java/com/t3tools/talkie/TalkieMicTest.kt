@@ -10,10 +10,10 @@ internal class TalkieMicTest(
   private val publish: () -> Unit,
   private val post: (() -> Unit) -> Unit,
   private val onTranscript: (String) -> Unit = {},
+  private val onButtonTranscript: (String) -> Unit = {},
   private val onStatus: (String) -> Unit = {},
   private val onButtonStopped: () -> Unit = {},
-  private val transcribe: (String, ByteArray, (String, String) -> Unit) -> (() -> Unit) =
-    TalkieAsr::transcribe,
+  private val transcribe: (String, ByteArray, (String, String) -> Unit) -> (() -> Unit),
 ) {
   private enum class End { PHRASE, CANCEL, FAILURE, UNSUPPORTED }
 
@@ -27,7 +27,7 @@ internal class TalkieMicTest(
   private var started = 0L
   private var lastFrame = 0L
   private var lastUpdate = 0L
-  private var address = ""
+  private var requestId = ""
   private var cancelUpload: (() -> Unit)? = null
   private var generation = 0
 
@@ -61,10 +61,10 @@ internal class TalkieMicTest(
     durationMs = 0
   }
 
-  fun start(url: String, manual: Boolean = false) {
+  fun start(id: String, manual: Boolean = false) {
     if (active) return
     reset()
-    address = url
+    requestId = id
     gate = TalkieMicGate(manual)
     phase = "starting"
     publish()
@@ -111,10 +111,10 @@ internal class TalkieMicTest(
     if (pending == null) watch()
   }
 
-  fun received(message: String, buttonUrl: String? = null) {
-    if (message == "START" && buttonUrl != null && pending == null) {
+  fun received(message: String, buttonId: String? = null) {
+    if (message == "START" && buttonId != null && pending == null) {
       reset()
-      address = buttonUrl
+      requestId = buttonId
       button = true
       gate = TalkieMicGate(manual = true)
       return open()
@@ -188,6 +188,7 @@ internal class TalkieMicTest(
     cancelTimer()
     val input = gate ?: return
     gate = null
+    val fromButton = button
     if (button) onButtonStopped()
     button = false
     when (ending) {
@@ -200,12 +201,12 @@ internal class TalkieMicTest(
         val pcm = input.finish()
         durationMs = input.durationMs
         if (pcm.isEmpty()) reset("quiet")
-        else if (address.isEmpty()) phase = "done"
+        else if (requestId.isEmpty()) phase = "done"
         else {
           phase = "transcribing"
           val session = generation
           onStatus("BUSY")
-          cancelUpload = transcribe(address, pcm) { result, problem ->
+          cancelUpload = transcribe(requestId, pcm) { result, problem ->
             post {
               if (session != generation || phase != "transcribing") return@post
               cancelUpload = null
@@ -213,14 +214,16 @@ internal class TalkieMicTest(
               issue = problem
               phase = if (problem.isEmpty()) "done" else "error"
               publish()
-              if (problem.isEmpty() && result.isNotBlank()) onTranscript(result)
-              else onStatus(if (problem == "noSpeech") "QUIET" else "FAIL")
+              if (problem.isEmpty() && result.isNotBlank()) {
+                onTranscript(result)
+                if (fromButton) onButtonTranscript(result)
+              } else onStatus(if (problem == "noSpeech") "QUIET" else "FAIL")
             }
           }
         }
       }
     }
-    if (phase == "done" && address.isEmpty()) onStatus("NONE")
+    if (phase == "done" && requestId.isEmpty()) onStatus("NONE")
     if (phase == "error") onStatus(if (issue == "quiet") "QUIET" else "FAIL")
     publish()
   }

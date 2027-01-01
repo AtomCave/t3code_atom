@@ -1,3 +1,4 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   EnvironmentInternalError,
   EnvironmentRequestInvalidError,
@@ -104,6 +105,15 @@ const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechPro
     run: ({ client, headers }) => client.cloudKeys({ headers, query }),
   });
 };
+
+export const getTalkieBilling = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "GET",
+    path: (urls) => urls.talkieBilling(),
+    run: ({ client, headers }) => client.talkieBilling({ headers }),
+  });
 
 export const getCloudSpeechKeys = (prepared: PreparedConnection) => readCloudSpeechKeys(prepared);
 
@@ -343,7 +353,7 @@ export const transcribeEnvironmentPcm = (
     method: "POST",
     path: (urls) => urls.transcribe(),
     canSend,
-    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
+    timeoutMs: options.speechSource === "talkie" ? 90_000 : INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) =>
       client.transcribe({
         headers,
@@ -371,6 +381,24 @@ export const postProcessEnvironmentTranscript = (
     timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     run: ({ client, headers }) =>
       client.postProcess({ headers, payload: { transcript, draft, options } }),
+  });
+
+export const summarizeTalkieReply = (
+  prepared: PreparedConnection,
+  talkieRunId: RunId,
+  talkieCursor?: string,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.postProcess(),
+    timeoutMs: talkieCursor ? 100_000 : 60_000,
+    run: ({ client, headers }) =>
+      client.postProcess({
+        headers,
+        payload: { talkieRunId, ...(talkieCursor ? { talkieCursor } : {}) },
+      }),
   });
 
 export const updateEnvironmentSpeechAcceleration = (

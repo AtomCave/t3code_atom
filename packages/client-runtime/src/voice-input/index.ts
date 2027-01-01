@@ -18,6 +18,7 @@ export {
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getCloudSpeechKeys,
+  getTalkieBilling,
   getCloudSpeechModels,
   requireCloudSpeechKey,
   setCloudSpeechKey,

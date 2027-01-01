@@ -10,7 +10,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -64,6 +64,7 @@ import * as HealthTelemetry from "./telemetry/HealthTelemetry.ts";
 import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { talkieThreadId } from "./speech/talkie.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
@@ -342,6 +343,37 @@ const resolveWelcomeBase = Effect.gen(function* () {
     cwd: serverConfig.cwd,
     projectName,
   } as const;
+});
+
+const ensureTalkieThread = Effect.fn("ServerRuntimeStartup.ensureTalkieThread")(function* (
+  threadId: ThreadId,
+) {
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
+  if (yield* threads.findThread(threadId)) return;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const { projectId } = yield* folders.ensureScratchProject;
+  const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const configured = resolveProjectSettings(settings, projectId).settings.defaultModelSelection;
+  const source = { settings, providers };
+  const launch = yield* ThreadLaunch.ThreadLaunchService;
+  const random = yield* SecureRandom.SecureRandom;
+  yield* launch.launch({
+    commandId: CommandId.make(yield* random.uuidV4()),
+    threadId,
+    projectId,
+    title: "AI Talkie",
+    titleRenamed: true,
+    modelSelection:
+      replaceHiddenModel(source, projectId, configured) ??
+      firstListedModel(source, projectId, null) ??
+      getAutoBootstrapThreadModelSelection(),
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    runtimeMode: "approval-required",
+    workspaceStrategy: { type: "root" },
+    createdBy: "system",
+    creationSource: "server",
+  });
 });
 
 const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
@@ -686,6 +718,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         : Effect.succeed({})
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
+    if (serverConfig.mode === "desktop") {
+      yield* ensureTalkieThread(talkieThreadId(environment.environmentId)).pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not initialize AI Talkie", { cause })),
+      );
+    }
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.

@@ -13,7 +13,6 @@ const Audio = Schema.Struct({
 const thresholdRange = { minimum: -65, maximum: -10 };
 const Mic = Schema.Struct({
   configured: Schema.Boolean,
-  url: Schema.String,
   manual: Schema.optionalKey(Schema.Boolean),
   phase: Schema.Literals([
     "idle",
@@ -37,8 +36,6 @@ const Mic = Schema.Struct({
     "network",
     "quota",
     "asr",
-    "storage",
-    "invalid",
     "noSpeech",
   ]),
 });
@@ -50,6 +47,7 @@ const State = Schema.Struct({
     "found",
     "notFound",
     "connecting",
+    "reconnecting",
     "pairing",
     "handshake",
     "connected",
@@ -66,11 +64,20 @@ const State = Schema.Struct({
   devices: Schema.Array(Schema.Struct({ id: Schema.String, rssi: Schema.Number })),
   savedId: Schema.String,
   activeId: Schema.String,
+  screenSeconds: Schema.optionalKey(Schema.Int),
+  pttMode: Schema.optionalKey(Schema.Literals(["hold", "tap"])),
+  destination: Schema.optionalKey(Schema.String),
+  voiceId: Schema.optionalKey(Schema.String),
+  pcm: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_560_000))),
+  buttonText: Schema.optionalKey(Schema.String),
+  reply: Schema.optionalKey(Schema.Boolean),
+  speechFailed: Schema.optionalKey(Schema.Boolean),
+  synthesizing: Schema.optionalKey(Schema.Boolean),
   audio: Schema.optionalKey(Audio),
   mic: Schema.optionalKey(Mic),
 });
 
-type TalkieState = typeof State.Type;
+export type TalkieState = typeof State.Type;
 
 const initialTalkieState: TalkieState = {
   status: "idle",
@@ -94,6 +101,7 @@ const messages = {
   found: msg("Choose a device to connect."),
   notFound: msg("No AI Talkie found. Check the power and try again."),
   connecting: msg("Connecting…"),
+  reconnecting: msg("Reconnecting…"),
   pairing: msg("Enter the six-digit PIN from the serial monitor in the Android pairing dialog."),
   handshake: msg("Waiting for the device to respond…"),
   connected: msg("Connected"),
@@ -119,6 +127,14 @@ export interface TalkieAction {
 
 export type TalkieCommand =
   | TalkieAction["action"]
+  | "destination"
+  | "work"
+  | "speak"
+  | "leaveSettings"
+  | "leaveSpeakerTest"
+  | "leaveMicTest"
+  | "screenTimeout"
+  | "pttMode"
   | "testVolume"
   | "playTest"
   | "playMusic"
@@ -129,11 +145,24 @@ export type TalkieCommand =
   | "finishRecording"
   | "micThreshold"
   | "clearMic"
-  | "saveAsr"
-  | "clearAsr";
+  | "transcript";
 
 const DEVICE_NAME = "AI Talkie";
 const speakerTest = msg("Speaker test");
+const screenTimeout = msg("Screen timeout");
+const buttonMode = msg("Talk button mode");
+const buttonModes = [
+  { id: "hold", title: msg("Hold to talk") },
+  { id: "tap", title: msg("Tap to start and stop") },
+] as const;
+const screenTimeouts = [
+  { id: "30", title: msg("30 seconds") },
+  { id: "60", title: msg("1 minute") },
+  { id: "120", title: msg("2 minutes") },
+  { id: "300", title: msg("5 minutes") },
+  { id: "600", title: msg("10 minutes") },
+  { id: "0", title: msg("Never") },
+] as const;
 const testVolume = msg("Test volume");
 const playTest = msg("Play test sound");
 const playWelcome = msg("Play welcome message");
@@ -152,21 +181,12 @@ export const talkieMicCopy = {
   auto: msg(
     "Speak above the threshold. Recording stops after 0.7 seconds of silence or 60 seconds in total.",
   ),
-  offline: msg(
-    "For a transcript, save a server address under Local speech recognition below. Otherwise, audio stays on this phone.",
-  ),
+  offline: msg("Voice conversation is off. Audio stays on this phone."),
   upload: msg(
-    "After you release the talk button or finish recording, the app sends the entire clip to this server for transcription.",
+    "Your desktop transcribes recordings locally. Only the physical talk button sends the text to AI Talkie.",
   ),
   clear: msg("Clear result"),
   copy: msg("Copy text"),
-  asr: msg("Local speech recognition"),
-  address: msg("Server address"),
-  format: msg(
-    "Enter the address of your Qwen ASR server. The app adds /v1/audio/transcriptions automatically if needed.",
-  ),
-  save: msg("Save address"),
-  remove: msg("Remove address"),
 } as const;
 
 const micPhases = {
@@ -188,8 +208,6 @@ const micIssues = {
   network: msg("Could not reach the speech recognition server. Check the address and network."),
   quota: msg("The speech recognition server is busy. Try again later."),
   asr: msg("Could not transcribe this recording. Try again."),
-  storage: msg("Could not update the server address on this device."),
-  invalid: msg("Enter a valid HTTP or HTTPS server address."),
   noSpeech: msg("No speech was recognized. Try speaking more clearly."),
 } satisfies Record<typeof Mic.Type.issue, string>;
 
@@ -198,6 +216,8 @@ export const talkieSearchTerms = [
   DEVICE_NAME,
   msg("Bluetooth"),
   msg("BLE connections"),
+  screenTimeout,
+  buttonMode,
   speakerTest,
   testVolume,
   playTest,
@@ -208,18 +228,25 @@ export const talkieSearchTerms = [
   talkieMicCopy.record,
   talkieMicCopy.finish,
   talkieMicCopy.threshold,
-  talkieMicCopy.asr,
+  msg("Local speech recognition"),
   "Qwen",
   "ASR",
   "dBFS",
 ] as const;
 
-function testControls({ volume, playback, track }: typeof Audio.Type, testingMic: boolean) {
+function testControls(
+  { volume, playback, track }: typeof Audio.Type,
+  testingMic: boolean,
+  reply: boolean,
+  synthesizing: boolean,
+  tapMode: boolean,
+) {
   const stopping = playback === "stopping";
-  const active = playback === "playing" || stopping;
+  const active = playback === "playing" || stopping || synthesizing;
+  const speaking = synthesizing || (active && reply);
   const recording = playback === "recording";
   function row(key: "voice" | "music", label: string, detail: string) {
-    const current = active && key === (track ?? "voice");
+    const current = !speaking && active && key === (track ?? "voice");
     return {
       key,
       action: current ? "stopTest" : key === "music" ? "playMusic" : "playTest",
@@ -236,21 +263,35 @@ function testControls({ volume, playback, track }: typeof Audio.Type, testingMic
     min: 0,
     max: 100,
     step: 1,
-    rows: track
+    rows: speaking
       ? [
-          row("voice", playWelcome, "欢迎使用 AI Talkie · 0:02"),
-          row("music", playMusic, `${musicTitle} · 1:30`),
+          {
+            key: "reply",
+            label: msg("Stop playback"),
+            detail: "",
+            action: "stopTest",
+            disabled: stopping,
+          } as const,
         ]
-      : [row("voice", playTest, "")],
+      : track
+        ? [
+            row("voice", playWelcome, "欢迎使用 AI Talkie · 0:02"),
+            row("music", playMusic, `${musicTitle} · 1:30`),
+          ]
+        : [row("voice", playTest, "")],
     hint: recording
-      ? msg("Release the talk button before testing the speaker.")
+      ? tapMode
+        ? micPhases.capturing
+        : msg("Release the talk button before testing the speaker.")
       : volume === 0
         ? msg("Raise the volume to play the test sound.")
-        : playback === "played"
-          ? msg("AI Talkie finished playing the test sound.")
-          : track
-            ? ""
-            : msg("AI Talkie will say “欢迎使用 AI Talkie” in Mandarin."),
+        : reply || synthesizing
+          ? ""
+          : playback === "played"
+            ? msg("AI Talkie finished playing the test sound.")
+            : track
+              ? ""
+              : msg("AI Talkie will say “欢迎使用 AI Talkie” in Mandarin."),
     problem: playback === "failed" ? msg("Playback was interrupted. Try again.") : "",
   } as const;
 }
@@ -260,14 +301,13 @@ function micControls(
   playback: typeof Audio.Type.playback | undefined,
   connected: boolean,
 ) {
-  const { phase, configured, url, threshold, text, issue, manual } = mic;
+  const { phase, configured, threshold, text, issue, manual } = mic;
   const active =
     phase === "starting" ||
     phase === "listening" ||
     phase === "capturing" ||
     phase === "transcribing";
   const speakerBusy = playback === "playing" || playback === "stopping" || playback === "recording";
-  const configIssue = issue === "invalid" || issue === "storage";
   const rows: {
     action: "startRecording" | "finishRecording" | "startMic" | "stopMic";
     icon: "mic" | "stop.fill" | "waveform" | "xmark.circle";
@@ -306,7 +346,6 @@ function micControls(
     active,
     showTest: connected || active || Boolean(text),
     configured,
-    url,
     text,
     slider: {
       value: threshold,
@@ -317,23 +356,11 @@ function micControls(
     },
     rows,
     disabled: !active && (!connected || speakerBusy),
-    problem: configIssue ? "" : micIssues[issue],
-    configProblem: configIssue ? micIssues[issue] : "",
+    problem: micIssues[issue],
   } as const;
 }
 
 export type TalkieMic = ReturnType<typeof micControls>;
-
-export function talkieMicAddress(mic: TalkieMic, draft: string) {
-  const url = draft.trim();
-  const changed = url !== mic.url;
-  return {
-    url,
-    saveDisabled: mic.active || !url || !changed,
-    testDisabled: mic.disabled || (!mic.active && changed),
-    placeholder: "http://192.168.1.10:8765",
-  };
-}
 
 function micMeter(mic: typeof Mic.Type | undefined) {
   if (!mic) return null;
@@ -357,11 +384,53 @@ function deviceName(id: string) {
   return id ? `${DEVICE_NAME} · ${id.slice(-5)}` : DEVICE_NAME;
 }
 
-function talkieView({ status, activeId, savedId, devices, audio, mic }: TalkieState) {
-  const pending = status === "connecting" || status === "pairing" || status === "handshake";
+function talkieView({
+  status,
+  activeId,
+  savedId,
+  screenSeconds,
+  pttMode,
+  devices,
+  audio,
+  mic,
+  destination,
+  reply,
+  speechFailed,
+  synthesizing,
+}: TalkieState) {
+  const waitingForBluetooth = status === "bluetoothOff" && Boolean(activeId);
+  const pending =
+    status === "connecting" ||
+    status === "reconnecting" ||
+    status === "pairing" ||
+    status === "handshake" ||
+    waitingForBluetooth;
   const scanning = status === "scanning";
   const connected = status === "connected";
   const microphone = mic ? micControls(mic, audio?.playback, connected) : null;
+  const deviceSettings = connected
+    ? (
+        [
+          {
+            action: "pttMode",
+            icon: "mic",
+            label: buttonMode,
+            options: buttonModes,
+            value: pttMode,
+          },
+          {
+            action: "screenTimeout",
+            icon: "moon",
+            label: screenTimeout,
+            options: screenTimeouts,
+            value: String(screenSeconds),
+          },
+        ] as const
+      ).flatMap((setting) => {
+        const selected = setting.options.find((option) => option.id === setting.value);
+        return selected ? [{ ...setting, selected }] : [];
+      })
+    : [];
   const actions: TalkieAction[] = [];
   const add = (action: TalkieAction["action"], label: string, id = "", detail = "") =>
     actions.push({ action, label, id, detail });
@@ -382,26 +451,48 @@ function talkieView({ status, activeId, savedId, devices, audio, mic }: TalkieSt
 
   return {
     activeId,
+    destination,
+    speechFailed,
     title: deviceName(connected || pending ? activeId : ""),
     message: status === "idle" && savedId ? msg("Not connected") : messages[status],
     hint:
       connected && !audio
         ? msg("Update the Android app to test the speaker.")
-        : !savedId && !pending && !connected && status !== "unsupported"
+        : connected && pttMode === "tap"
           ? msg(
-              "For first pairing, open the ESP32 serial monitor at 115200 baud to see the six-digit PIN.",
+              "Press once to record and again to stop. Recording stops automatically after 60 seconds.",
             )
-          : "",
-    busy: pending || scanning,
+          : !savedId && !pending && !connected && status !== "unsupported"
+            ? msg(
+                "For first pairing, open the ESP32 serial monitor at 115200 baud to see the six-digit PIN.",
+              )
+            : "",
+    busy: (pending && !waitingForBluetooth) || scanning,
+    deviceSettings,
+    settingsDisabled: Boolean(
+      microphone?.active ||
+      audio?.playback === "playing" ||
+      audio?.playback === "stopping" ||
+      audio?.playback === "recording",
+    ),
     connected,
-    audio: connected && audio ? testControls(audio, microphone?.active ?? false) : null,
+    audio:
+      connected && audio
+        ? testControls(
+            audio,
+            microphone?.active ?? false,
+            reply ?? false,
+            synthesizing ?? false,
+            pttMode === "tap",
+          )
+        : null,
     mic: microphone,
     actions,
   };
 }
 
 // Level samples arrive ten times a second. Keep the settings snapshot stable while only the meter changes.
-export function createTalkieStore(supported = true) {
+export function createTalkieStore(supported = true, onChange?: (state: TalkieState) => void) {
   let state = supported
     ? initialTalkieState
     : { ...initialTalkieState, status: "unsupported" as const };
@@ -413,6 +504,7 @@ export function createTalkieStore(supported = true) {
     const nextView = talkieView(state);
     if (!sameData(view, nextView)) view = nextView;
     meter = micMeter(state.mic);
+    onChange?.(state);
     for (const listener of listeners) listener();
   }
   return {

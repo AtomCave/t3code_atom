@@ -114,6 +114,7 @@ export type ReviewGuideGenerationResult = Omit<
 >;
 
 export interface TranscriptionPostProcessingInput {
+  readonly allowProviderFallback?: boolean;
   cwd: string;
   prompt: string;
   modelSelection: ModelSelection;

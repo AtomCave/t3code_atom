@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, RunId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -358,6 +358,7 @@ export const SpeechCorrectionCue = Schema.String.check(Schema.isMaxLength(50));
 
 /** Recognition preferences that travel with every recording. */
 export const SpeechTranscriptionOptions = Schema.Struct({
+  speechSource: Schema.optionalKey(Schema.Literal("talkie")),
   speechLanguage: SpeechLanguage,
   speechTranslateToEnglish: Schema.Boolean,
   speechCustomWords: SpeechCustomWords,
@@ -386,17 +387,47 @@ export const SpeechPostProcessingOptions = Schema.Struct({
 });
 export type SpeechPostProcessingOptions = typeof SpeechPostProcessingOptions.Type;
 
-export const EnvironmentSpeechPostProcessingRequest = Schema.Struct({
-  options: SpeechPostProcessingOptions,
-  transcript: Schema.String.check(Schema.isMaxLength(100_000)),
-  draft: Schema.Struct({
-    text: Schema.String.check(Schema.isMaxLength(100_000)),
-    selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
+export const EnvironmentSpeechPostProcessingRequest = Schema.Union([
+  Schema.Struct({ talkieRunId: RunId, talkieCursor: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({
+    options: SpeechPostProcessingOptions,
+    transcript: Schema.String.check(Schema.isMaxLength(100_000)),
+    draft: Schema.Struct({
+      text: Schema.String.check(Schema.isMaxLength(100_000)),
+      selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
+    }),
   }),
-});
+]);
 export type EnvironmentSpeechPostProcessingRequest =
   typeof EnvironmentSpeechPostProcessingRequest.Type;
-export const EnvironmentSpeechPostProcessingResult = Schema.Struct({ text: Schema.String });
+export const EnvironmentSpeechPostProcessingResult = Schema.Struct({
+  text: Schema.String,
+  talkieAudio: Schema.optionalKey(Schema.String),
+  talkieCursor: Schema.optionalKey(Schema.String),
+});
+export type EnvironmentSpeechPostProcessingResult =
+  typeof EnvironmentSpeechPostProcessingResult.Type;
+
+export const TalkieBilling = Schema.Struct({
+  today: Schema.NullOr(
+    Schema.Struct({
+      date: Schema.String,
+      characters: Schema.Int,
+      billableCharacters: Schema.Int,
+      estimatedCny: Schema.Finite,
+    }),
+  ),
+  balanceCny: Schema.Union([Schema.Finite, Schema.Literals(["unconfigured", "unavailable"])]),
+});
+export type TalkieBilling = typeof TalkieBilling.Type;
+
+export const DEFAULT_TALKIE_DOUBAO_VOICE_ID = "multi_female_tuanzi_v3_uranus_bigtts";
+export const DEFAULT_TALKIE_VOICE_ID = "自定义音色1";
+
+export const DEFAULT_TALKIE_SUMMARY_PROMPT = `你负责把助手的最终答复讲给一个暂时看不到屏幕的人听。用自然的普通话，不加开场白。
+第一句直接说答案或最重要的结果。简单问题一两句即可。复杂报告可用三到五个短段落，通常一百五十至三百字。每段讲清一个主题，用句号断句。优先保留有用信息，不要为凑字数重复。
+进度报告先说总体情况和最紧急的问题，再按优先级概括各项进展、影响和下一步。保留项目名、关键数字、否定、未完成事项和需要用户决定的事。分清已经做的事和仅仅建议做的事。
+把表格变成比较结论，代码讲作用和验证结果，图片只根据已有说明转述。若只有附件就说明交付了什么，不虚构细节。将项目名中的下划线读成停顿。省略网址、路径、密钥、代码、标题和排版符号。禁止用“回复已生成”“请查看会话”等套话代替内容。`;
 
 export const DEFAULT_SPEECH_POST_PROCESSING_PROMPT = `Clean this speech-to-text transcript. Fix punctuation, capitalization, and obvious spelling errors. Convert spoken numbers and punctuation where appropriate. Remove hesitation sounds and filler words, except when they contribute to the speaker's meaning. For example, keep words such as "like" when they serve a purpose in the sentence, and keep repetition used for emphasis.
 

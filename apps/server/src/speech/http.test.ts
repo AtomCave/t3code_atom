@@ -60,6 +60,8 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -168,6 +170,8 @@ const sourceControlRegistryLayer = Layer.effect(
   Layer.provide(nodeLayer),
 );
 const baseDependencies = Layer.mergeAll(
+  serverConfigLayer.pipe(Layer.provide(nodeLayer)),
+  ProjectionStore.layer.pipe(Layer.provide(Sqlite.layerMemory), Layer.provide(nodeLayer)),
   ProviderRegistry.layerEmpty,
   serverSettingsLayer,
   MathSpeech.layer,
@@ -470,6 +474,15 @@ effectIt.effect(
       });
       expect(saved.status).toBe(204);
       expect(yield* Effect.promise(() => saved.text())).toBe("");
+      scopes.delete(AuthSettingsWriteScope);
+      expect((yield* call("talkie-billing")).status).toBe(403);
+      scopes.add(AuthSettingsWriteScope);
+      const billing = yield* call("talkie-billing");
+      expect(billing.status).toBe(200);
+      expect(yield* Effect.promise(() => billing.json())).toMatchObject({
+        today: { characters: 0, billableCharacters: 0, estimatedCny: 0 },
+        balanceCny: "unconfigured",
+      });
       const keys = yield* call("keys");
       expect(yield* Effect.promise(() => keys.json())).toEqual({
         openai: true,

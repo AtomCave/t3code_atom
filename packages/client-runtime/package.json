@@ -5,6 +5,7 @@
   "exports": {
     "./atom-relay": "./src/atomRelay.ts",
     "./talkie": "./src/talkie.ts",
+    "./talkie-session": "./src/talkieSession.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",

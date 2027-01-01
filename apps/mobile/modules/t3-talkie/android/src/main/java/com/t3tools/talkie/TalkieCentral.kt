@@ -28,7 +28,9 @@ import android.os.Looper
 import android.os.ParcelUuid
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Base64
 import java.util.UUID
+import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,14 +39,20 @@ private val UP = UUID.fromString("5f410001-f7c1-4aaa-a4f4-d0c21be70001")
 private val DOWN = UUID.fromString("5f410002-f7c1-4aaa-a4f4-d0c21be70001")
 private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 private const val SAVED = "readyAddress"
-private const val ASR = "asrUrl"
+private const val AUTO_CONNECT = "autoConnect"
 private const val THRESHOLD = "micThreshold"
+private const val DESTINATION = "voiceDestination"
 private const val MIN_MTU = 166 + 3
 private const val MAX_DEVICES = 24
+private val SCREEN_TIMEOUTS = setOf(30, 60, 120, 300, 600, 0)
 private val CAPTION_INTERRUPTS = setOf("startMic", "startRecording", "playTest", "playMusic")
 
 @SuppressLint("MissingPermission")
-class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
+class TalkieCentral(
+  context: Context,
+  private val buttonAudio: ((String, String) -> Unit)? = null,
+  private val emit: (String) -> Unit,
+) {
   private enum class Step { CONNECT, MTU, SERVICES, BOND, SUBSCRIBE, HELLO, READY, CONNECTED }
 
   private val app = context.applicationContext
@@ -54,6 +62,8 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   private var savedId = prefs.getString(SAVED, "").orEmpty().takeIf {
     BluetoothAdapter.checkBluetoothAddress(it)
   }.orEmpty()
+  private var reconnect = savedId.isNotEmpty() && prefs.getBoolean(AUTO_CONNECT, true)
+  private var retryDelay = 1_000L
   private var status = "idle"
   private var activeId = ""
   private var scan: Pair<BluetoothLeScanner, ScanCallback>? = null
@@ -63,15 +73,129 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   private var watching = false
   private var timer: Runnable? = null
   private var speaker: TalkieSpeakerTest? = null
+  private var screenSeconds: Int? = null
+  private var pttMode: String? = null
   private var threshold = prefs.getInt(THRESHOLD, -38).coerceIn(-65, -10)
-  private var asr = prefs.getString(ASR, "").orEmpty().takeIf(TalkieAsr::valid).orEmpty()
   private var micTimer: Runnable? = null
   private val captionPackets = ArrayDeque<ByteArray>()
   private var captionWriting = false
   private var afterCaption: String? = null
   private var deferredMic: String? = null
   private val captionTimeout = Runnable { finish("timeout") }
-  private val mic = TalkieMicTest(
+  private var destination = prefs.getString(DESTINATION, "").orEmpty()
+  private var foreground = true
+  private var voiceId = ""
+  private var speechFailed = false
+  private val replyAudio = TalkieReplyAudio()
+
+  private var testingMic = false
+  private val asr = TalkieAsr { id, pcm ->
+    thread(name = "talkie-pcm") {
+      val encoded = Base64.encodeToString(pcm, Base64.NO_WRAP)
+      main.post {
+        if (voiceId != id || mic.phase != "transcribing") return@post
+        if (!testingMic && buttonAudio != null) buttonAudio.invoke(id, encoded)
+        else snapshot(pcm = encoded)
+      }
+    }
+  }
+
+  private fun startVoice(test: Boolean): String {
+    invalidateVoice()
+    testingMic = test
+    if (destination != "off") voiceId = UUID.randomUUID().toString()
+    return voiceId
+  }
+
+  private var workPhase = ""
+  private var workVisible = false
+  private val refreshWork = Runnable { sendWork() }
+
+  private fun sendWork() {
+    if (workPhase.isEmpty()) return
+    if (captionWriting) {
+      main.postDelayed(refreshWork, 200)
+      return
+    }
+    if (step != Step.CONNECTED || speaker?.busy != false || mic.active) return
+    display(listOf("WORK:$workPhase".toByteArray()))
+    workVisible = true
+    main.postDelayed(refreshWork, 25_000)
+  }
+
+  private fun stopWork(clear: Boolean) {
+    main.removeCallbacks(refreshWork)
+    workPhase = ""
+    val visible = workVisible
+    workVisible = false
+    if (clear && visible && !mic.active) display(listOf("WORK:END".toByteArray()))
+  }
+
+  private fun work(payload: String) {
+    val data = runCatching { JSONObject(payload) }.getOrNull() ?: return
+    if (voiceId.isEmpty() || voiceId != data.optString("voiceId")) return
+    when (val phase = data.optString("phase")) {
+      "RUN", "SUM" -> {
+        workPhase = phase
+        main.removeCallbacks(refreshWork)
+        // Let the user read the transcript before replacing it with the character.
+        main.postDelayed(refreshWork, if (phase == "RUN") 1_600L else 0L)
+      }
+      "END" -> {
+        replyAudio.clear()
+        stopWork(true)
+        snapshot()
+      }
+    }
+  }
+
+  private fun invalidateVoice() {
+    stopWork(false)
+    voiceId = ""
+    replyAudio.clear()
+    speechFailed = false
+  }
+
+  private fun syncConnectionService() {
+    if (step != Step.CONNECTED || destination == "off") TalkieConnectionService.stop(app)
+    else if (foreground) TalkieConnectionService.start(app)
+  }
+
+  fun resume() {
+    foreground = true
+    if (step == Step.CONNECTED) syncConnectionService()
+    publish()
+  }
+
+  private fun playReply() {
+    val output = speaker ?: return
+    if (captionWriting || output.busy) return
+    val frames = replyAudio.take() ?: return
+    if (mic.active || output.volume == 0) {
+      replyAudio.clear()
+      return stopWork(true)
+    }
+    stopWork(false)
+    checked(false) { output.play(frames = frames) }
+  }
+
+  private fun speak(payload: String) {
+    val data = runCatching { JSONObject(payload) }.getOrNull() ?: return
+    if (voiceId.isEmpty() || voiceId != data.optString("voiceId")) return
+    val frames = runCatching { Base64.decode(data.getString("audio"), Base64.NO_WRAP) }.getOrNull()
+    if (step != Step.CONNECTED || mic.active || speaker == null || speaker?.volume == 0 ||
+      frames == null || !validReplyAudio(frames)) {
+      stopWork(true)
+      invalidateVoice()
+      speechFailed = true
+      return snapshot()
+    }
+    replyAudio.append(frames, data.optBoolean("more"))
+    if (replyAudio.buffering) snapshot() else playReply()
+  }
+
+  private val mic: TalkieMicTest = TalkieMicTest(
+    transcribe = asr::transcribe,
     send = ::sendMic,
     schedule = { delay, task ->
       cancelMicTimer()
@@ -83,6 +207,9 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     publish = { snapshot() },
     post = { task -> main.post { task() } },
     onTranscript = ::showCaption,
+    onButtonTranscript = { text ->
+      if (voiceId.isNotEmpty()) snapshot(buttonText = text)
+    },
     onStatus = { status -> display(listOf("ASR:$status".toByteArray())) },
     onButtonStopped = { speaker?.received("CANCEL") },
   )
@@ -112,7 +239,7 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     val resume = afterCaption
     afterCaption = null
     if (resume != null) return command(resume, activeId)
-    val data = captionPackets.removeFirstOrNull() ?: return
+    val data = captionPackets.removeFirstOrNull() ?: return playReply()
     captionWriting = true
     main.postDelayed(captionTimeout, 2500)
     write(link, data, false)
@@ -129,19 +256,26 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   }
 
   fun publish() {
-    if (watching) checked(scan != null) { snapshot() } else snapshot()
+    if (reconnect && gatt == null && timer == null && scan == null) {
+      watch()
+      checked(false) { connect(it, savedId) }
+    } else if (watching) checked(scan != null) { snapshot() } else snapshot()
   }
 
-  private fun snapshot(next: String = status) {
+  private fun snapshot(next: String = status, buttonText: String? = null, pcm: String? = null) {
     status = next
     val items = JSONArray()
     for ((id, rssi) in devices) {
       items.put(JSONObject().put("id", id).put("rssi", rssi))
     }
     val json = JSONObject().put("status", status).put("devices", items)
+      .put("destination", destination).put("voiceId", voiceId)
+      .put("pcm", pcm).put("buttonText", buttonText).put("speechFailed", speechFailed)
+      .put("synthesizing", replyAudio.buffering).put("reply", speaker?.reply == true)
       .put("savedId", savedId).put("activeId", activeId)
+      .put("screenSeconds", screenSeconds).put("pttMode", pttMode)
       .put("mic", JSONObject()
-        .put("configured", asr.isNotEmpty()).put("url", asr)
+        .put("configured", destination != "off")
         .put("threshold", threshold).put("level", mic.level)
         .put("durationMs", mic.durationMs).put("phase", mic.phase).put("manual", mic.manual)
         .put("text", mic.text).put("issue", mic.issue))
@@ -155,6 +289,10 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   }
 
   fun command(action: String, id: String) {
+    if (action in CAPTION_INTERRUPTS && id == activeId) {
+      if (!foreground) return
+      invalidateVoice()
+    }
     // A new audio operation supersedes the image, but its in-flight ATT write still needs an ack.
     if (captionWriting && id == activeId && action in CAPTION_INTERRUPTS) {
       captionPackets.clear()
@@ -165,8 +303,26 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
       afterCaption = null
     }
     when (action) {
+      "transcript" -> {
+        val data = runCatching { JSONObject(id) }.getOrNull() ?: return
+        val recording = data.optString("voiceId")
+        if (recording == voiceId)
+          asr.finish(recording, data.optString("text"), data.optString("issue"))
+      }
+      "work" -> work(id)
+      "speak" -> speak(id)
+      "destination" -> {
+        stopWork(true)
+        if (mic.active) checked(false) { mic.cancel() }
+        invalidateVoice()
+        if (speaker?.reply == true) stopSpeaker()
+        destination = id
+        syncConnectionService()
+        prefs.edit().putString(DESTINATION, id).apply()
+        snapshot()
+      }
       "scan" -> checked(true) { adapter ->
-        if (scan != null || gatt != null) return@checked snapshot()
+        if (scan != null || gatt != null || reconnect) return@checked snapshot()
         devices.clear()
         startScan(adapter)
       }
@@ -179,25 +335,52 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
         }
         if (id == activeId) return@checked snapshot()
         close()
-        watch()
-        activeId = id
-        val device = adapter.getRemoteDevice(id)
-        gatt = device.connectGatt(app, false, callbacks, BluetoothDevice.TRANSPORT_LE)
-        if (gatt == null) return@checked finish("failed")
-        advance(Step.CONNECT)
+        connect(adapter, id)
       }
-      "disconnect" -> finish("idle")
+      "disconnect" -> {
+        prefs.edit().putBoolean(AUTO_CONNECT, false).apply()
+        finish("idle")
+      }
+      "screenTimeout", "pttMode" -> {
+        if (step != Step.CONNECTED || mic.active || speaker?.busy != false) return
+        val command = if (action == "screenTimeout") {
+          val seconds = id.toIntOrNull() ?: return
+          if (screenSeconds == null || seconds == screenSeconds || seconds !in SCREEN_TIMEOUTS) return
+          "BL:$seconds"
+        } else {
+          if (pttMode == null || pttMode == id || (id != "tap" && id != "hold")) return
+          "PTT:$id"
+        }
+        captionPackets.addLast(command.toByteArray())
+        if (!captionWriting) checked(false) { nextCaptionPacket() }
+      }
       "playTest", "playMusic" -> if (id == activeId && speaker != null && !mic.active) checked(false) {
         speaker?.play(
           if (action == "playMusic") TalkieSpeakerTest.Track.MUSIC else TalkieSpeakerTest.Track.VOICE
         )
       }
-      "stopTest" -> if (id.isEmpty() || id == activeId) stopSpeaker()
+      "stopTest" -> if (id.isEmpty() || id == activeId) {
+        stopWork(true)
+        invalidateVoice()
+        stopSpeaker()
+        snapshot()
+      }
+      "leaveSettings", "leaveSpeakerTest", "leaveMicTest" -> {
+        if (action != "leaveMicTest") {
+          if (afterCaption == "playTest" || afterCaption == "playMusic") afterCaption = null
+          if (speaker?.reply != true) stopSpeaker()
+        }
+        if (action != "leaveSpeakerTest") {
+          if (afterCaption == "startMic" || afterCaption == "startRecording") afterCaption = null
+          if (mic.active && testingMic) checked(false) { mic.cancel() }
+        }
+      }
       "startMic", "startRecording" -> if (id == activeId && speaker?.busy == false) checked(false) {
-        mic.start(asr, manual = action == "startRecording")
+        if (!mic.active) mic.start(startVoice(true), manual = action == "startRecording")
       }
       "finishRecording" -> if (id == activeId && mic.manual) checked(false) { mic.finishRecording() }
       "stopMic" -> if ((id.isEmpty() || id == activeId) && mic.active) checked(false) {
+        invalidateVoice()
         mic.cancel()
       }
       "micThreshold" -> id.toIntOrNull()?.takeIf { it in -65..-10 }?.let {
@@ -207,28 +390,17 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
       }
       "clearMic" -> if (!mic.active) {
         mic.reset()
-        showCaption("")
-        snapshot()
-      }
-      "saveAsr", "clearAsr" -> if (!mic.active) {
-        if (mic.text.isNotEmpty()) showCaption("")
-        val url = if (action == "clearAsr") "" else id.trim()
-        if (action == "saveAsr" && !TalkieAsr.valid(url)) mic.reset("invalid")
-        else {
-          asr = url
-          prefs.edit().putString(ASR, url).apply()
-          mic.reset()
-        }
+        if (!workVisible) showCaption("")
         snapshot()
       }
       "testVolume" -> if (speaker != null) checked(false) {
         id.toIntOrNull()?.let { speaker?.adjust(it) }
       }
       "forget" -> {
-        val disconnect = savedId.isNotEmpty() && savedId == activeId
         savedId = ""
-        prefs.edit().remove(SAVED).apply()
-        if (disconnect || !watching) finish("idle") else publish()
+        destination = ""
+        prefs.edit().remove(SAVED).remove(DESTINATION).remove(AUTO_CONNECT).apply()
+        finish("idle")
       }
     }
   }
@@ -237,13 +409,25 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     if (speaker?.state == TalkieSpeakerTest.State.PLAYING) checked(false) { speaker?.stop() }
   }
 
-  fun stopTest() {
-    afterCaption = null
-    stopSpeaker()
-    if (mic.active) checked(false) { mic.cancel() }
+  fun pause() {
+    foreground = false
+    command("leaveSettings", "")
   }
 
   fun close() {
+    release(keepWatching = false)
+  }
+
+  private fun release(keepWatching: Boolean) {
+    if (!keepWatching) {
+      if (reconnect) TalkieConnectionService.stop(app)
+      reconnect = false
+      if (watching) {
+        watching = false
+        app.unregisterReceiver(receiver)
+      }
+    }
+    invalidateVoice()
     cancelTimer()
     main.removeCallbacks(captionTimeout)
     interruptCaption()
@@ -252,6 +436,8 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     mic.reset()
     speaker?.close()
     speaker = null
+    screenSeconds = null
+    pttMode = null
     val previous = gatt
     gatt = null
     activeId = ""
@@ -260,10 +446,6 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     status = "idle"
     val scanning = scan
     scan = null
-    if (watching) {
-      watching = false
-      app.unregisterReceiver(receiver)
-    }
     if (scanning != null) runCatching { scanning.first.stopScan(scanning.second) }
     if (previous != null) {
       runCatching { previous.disconnect() }
@@ -272,8 +454,25 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   }
 
   private fun finish(reason: String) {
-    close()
-    snapshot(reason)
+    val retry = reconnect && (reason == "lost" || reason == "failed" || reason == "timeout")
+    val waitForBluetooth = reconnect && reason == "bluetoothOff"
+    release(keepWatching = retry || waitForBluetooth)
+    if (retry || waitForBluetooth) activeId = savedId
+    if (!retry) return snapshot(reason)
+    scheduleWithAdapter(retryDelay) { adapter -> connect(adapter, savedId) }
+    retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+    snapshot("reconnecting")
+  }
+
+  private fun connect(adapter: BluetoothAdapter, id: String) {
+    watch()
+    activeId = id
+    val device = adapter.getRemoteDevice(id)
+    if (reconnect && device.bondState != BluetoothDevice.BOND_BONDED) return finish("pairingFailed")
+    // Android can wait for a known peripheral's advertisements without a high-duty scan.
+    gatt = device.connectGatt(app, reconnect, callbacks, BluetoothDevice.TRANSPORT_LE)
+    if (gatt == null) return finish("failed")
+    advance(Step.CONNECT)
   }
 
   private fun allowed(permission: String) =
@@ -318,9 +517,11 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     timer = null
   }
 
-  private fun schedule(delay: Long, action: () -> Unit) {
+  private fun schedule(delay: Long, action: () -> Unit) = scheduleWithAdapter(delay) { action() }
+
+  private fun scheduleWithAdapter(delay: Long, action: (BluetoothAdapter) -> Unit) {
     cancelTimer()
-    timer = Runnable { checked(scan != null) { action() } }.also { main.postDelayed(it, delay) }
+    timer = Runnable { checked(scan != null, action) }.also { main.postDelayed(it, delay) }
   }
 
   private fun startScan(adapter: BluetoothAdapter) {
@@ -357,6 +558,7 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
 
   @SuppressLint("UnspecifiedRegisterReceiverFlag")
   private fun watch() {
+    if (watching) return
     val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply {
       addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
     }
@@ -372,6 +574,10 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
   private val receiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (!watching) return
+      if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED && status == "bluetoothOff") {
+        if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) publish()
+        return
+      }
       checked(scan != null) {
         val link = gatt ?: return@checked
         if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return@checked
@@ -394,11 +600,16 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     step = next
     // The firmware may initiate authentication as soon as the link opens, before discovery.
     val pairing = next == Step.BOND || gatt?.device?.bondState == BluetoothDevice.BOND_BONDING
-    schedule(if (pairing) 75_000 else if (next == Step.CONNECT) 25_000 else 15_000) {
-      finish("timeout")
+    val timeout = when {
+      pairing -> 75_000L
+      next == Step.CONNECT && reconnect -> 120_000L
+      next == Step.CONNECT -> 25_000L
+      else -> 15_000L
     }
+    schedule(timeout) { finish("timeout") }
     val nextStatus = when {
       pairing -> "pairing"
+      next == Step.CONNECT && reconnect -> "reconnecting"
       next == Step.SUBSCRIBE || next == Step.HELLO || next == Step.READY -> "handshake"
       else -> "connecting"
     }
@@ -445,6 +656,7 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
         up.getDescriptor(CCCD) == null
       ) return@onLink finish("incompatible")
       if (link.device.bondState == BluetoothDevice.BOND_BONDED) return@onLink subscribe(link)
+      if (reconnect) return@onLink finish("pairingFailed")
       advance(Step.BOND)
       if (link.device.bondState == BluetoothDevice.BOND_NONE && !link.device.createBond() &&
         link.device.bondState == BluetoothDevice.BOND_NONE
@@ -502,9 +714,26 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     val message = value.toString(Charsets.US_ASCII)
     onLink(link) {
       if (step == Step.CONNECTED) {
-        if (message == "START" || message == "BREAK") interruptCaption()
+        if (message == "PTT:hold" || message == "PTT:tap") {
+          pttMode = message.substring(4)
+          snapshot()
+          return@onLink
+        }
+        if (message.startsWith("BL:")) {
+          val seconds = message.substring(3).toIntOrNull() ?: return@onLink
+          if (seconds in SCREEN_TIMEOUTS) {
+            screenSeconds = seconds
+            snapshot()
+          }
+          return@onLink
+        }
+        if (message == "START" || message == "BREAK") {
+          interruptCaption()
+          if (message == "START") startVoice(false) else invalidateVoice()
+          snapshot()
+        }
         speaker?.received(message)
-        mic.received(message, asr)
+        mic.received(message, voiceId)
       } else if (message == "READY") {
         // Some phones deliver the notification before acknowledging the HELLO write.
         if (step == Step.HELLO) ready = true
@@ -518,7 +747,9 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
     cancelTimer()
     step = Step.CONNECTED
     savedId = activeId
-    prefs.edit().putString(SAVED, savedId).apply()
+    reconnect = true
+    retryDelay = 1_000L
+    prefs.edit().putString(SAVED, savedId).putBoolean(AUTO_CONNECT, true).apply()
     speaker = TalkieSpeakerTest(
       open = { app.assets.open(it) },
       now = SystemClock::uptimeMillis,
@@ -529,8 +760,16 @@ class TalkieCentral(context: Context, private val emit: (String) -> Unit) {
       schedule = ::schedule,
       cancelTimer = ::cancelTimer,
       publish = { snapshot() },
+      onReplyFinished = { played ->
+        if (played) playReply() else {
+          invalidateVoice()
+          snapshot()
+        }
+      },
     )
+    syncConnectionService()
     snapshot("connected")
+    display(listOf("BL?".toByteArray(), "PTT?".toByteArray()))
   }
 
   private fun writeSucceeded(link: BluetoothGatt, result: Int): Boolean {

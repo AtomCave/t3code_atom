@@ -1,44 +1,26 @@
+import { useAtomValue } from "@effect/atom-react";
+import { talkieSettings } from "@t3tools/client-runtime/talkie-session";
 import {
-  createTalkieStore,
-  talkieMicAddress,
   talkieMicCopy as copy,
   type TalkieCommand,
   type TalkieMic,
   type TalkieStore,
 } from "@t3tools/client-runtime/talkie";
-import { requireOptionalNativeModule } from "expo";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, Linking, PermissionsAndroid, Platform, View } from "react-native";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { ActivityIndicator, View } from "react-native";
 import { AppText } from "../../../components/ui/AppText";
-import { ListInputRow } from "../../../components/ui/ListInputRow";
+import { SymbolView } from "../../../components/ui/AppSymbol";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
+import { RowPressable } from "../../../components/ui/RowPressable";
 import { SliderRow } from "../../../components/ui/SliderRow";
+import { environmentPresentations } from "../../../state/presentation";
+import { sendTalkieCommand as send, talkieSession as session } from "../../voice-input/talkie";
 import { SettingsSection } from "./SettingsSection";
+import { SettingsSelectRow } from "./SettingsSelectRow";
 
-interface TalkieModule {
-  addListener(event: "state", listener: (event: { snapshot: string }) => void): { remove(): void };
-  publish(): Promise<void>;
-  command(action: string, id: string): Promise<void>;
-}
-
-const native = requireOptionalNativeModule<TalkieModule>("T3Talkie");
-
-async function execute(action: TalkieCommand, id: string) {
-  if (action === "settings") return Linking.openSettings();
-  const { BLUETOOTH_CONNECT, BLUETOOTH_SCAN, ACCESS_FINE_LOCATION } =
-    PermissionsAndroid.PERMISSIONS;
-  if (action === "scan") {
-    await PermissionsAndroid.requestMultiple(
-      Number(Platform.Version) >= 31 ? [BLUETOOTH_SCAN, BLUETOOTH_CONNECT] : [ACCESS_FINE_LOCATION],
-    );
-  } else if (action === "connect" && Number(Platform.Version) >= 31) {
-    await PermissionsAndroid.request(BLUETOOTH_CONNECT);
-  }
-  // Native checks the current grants, including denial or revocation during the request.
-  await native?.command(action, id);
-}
+const { store } = session;
 
 const icons = {
   scan: "magnifyingglass",
@@ -52,24 +34,14 @@ const icons = {
 export function BluetoothSection() {
   const gt = useGT();
   const m = useMessages();
-  const [store] = useState(() => createTalkieStore(Boolean(native)));
   const view = useSyncExternalStore(store.subscribe, store.getView);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The native GATT connection outlives this screen.
-  useEffect(() => {
-    if (!native) return;
-    const subscription = native.addListener("state", ({ snapshot }) => store.receive(snapshot));
-    void native.publish().catch(store.fail);
-    return () => {
-      subscription.remove();
-      void native.command("stopTest", "").catch(() => undefined);
-      void native.command("stopMic", "").catch(() => undefined);
-    };
-  }, [store]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop hardware tests when leaving settings, keeping the Bluetooth session alive.
+  useEffect(() => () => send("leaveSettings", ""), []);
+  const hosts = useAtomValue(environmentPresentations.presentationsAtom);
+  const status = useSyncExternalStore(session.subscribe, session.getStatus);
+  const voice = talkieSettings(hosts, view.destination ?? "", status, view.speechFailed ?? false);
 
   const { audio, mic } = view;
-  function send(action: TalkieCommand, id: string) {
-    void execute(action, id).catch(store.fail);
-  }
   return (
     <>
       <SettingsSection
@@ -85,6 +57,21 @@ export function BluetoothSection() {
             accessory={view.busy ? <ActivityIndicator size="small" /> : null}
           />
         </View>
+        {view.deviceSettings.map((setting) => (
+          <SettingsSelectRow
+            key={setting.action}
+            icon={setting.icon}
+            label={m(setting.label)}
+            value={m(setting.selected.title)}
+            disabled={view.settingsDisabled}
+            actions={setting.options.map(({ id, title }) => ({
+              id,
+              title: m(title),
+              state: id === setting.selected.id ? "on" : "off",
+            }))}
+            onSelect={(id) => send(setting.action, id)}
+          />
+        ))}
         {view.actions.map((item) => (
           <ListRow
             key={item.action + item.id}
@@ -96,10 +83,27 @@ export function BluetoothSection() {
           />
         ))}
       </SettingsSection>
+      {view.connected && view.destination !== undefined ? (
+        <SettingsSection title={m(voice.title)} footer={m(voice.hint)} separated>
+          <ListRowLayout
+            icon="waveform"
+            label={voice.current}
+            {...(voice.status ? { description: m(voice.status) } : {})}
+          />
+          {voice.rows.map((row) => (
+            <ListRow
+              key={row.id}
+              icon={row.id === "off" ? "stop.fill" : "link"}
+              label={row.id === "off" ? m(row.label) : row.label}
+              onPress={() => send("destination", row.id)}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
       {audio ? (
-        <SettingsSection
+        <TestSection
+          kind="speaker"
           title={m(audio.title)}
-          separated
           {...(audio.hint ? { footer: m(audio.hint) } : {})}
           problem={audio.problem ? m(audio.problem) : undefined}
         >
@@ -124,18 +128,53 @@ export function BluetoothSection() {
               onPress={() => send(row.action, view.activeId)}
             />
           ))}
-        </SettingsSection>
+        </TestSection>
       ) : null}
-      {mic ? (
-        <MicrophoneSettings
-          key={mic.url}
-          mic={mic}
-          store={store}
-          activeId={view.activeId}
-          send={send}
-        />
+      {mic?.showTest ? (
+        <MicrophoneSettings mic={mic} store={store} activeId={view.activeId} send={send} />
       ) : null}
     </>
+  );
+}
+
+function TestSection(props: {
+  readonly kind: "speaker" | "mic";
+  readonly title: string;
+  readonly footer?: string;
+  readonly problem?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const speaker = props.kind === "speaker";
+  return (
+    <SettingsSection
+      separated
+      {...(expanded && props.footer ? { footer: props.footer } : {})}
+      problem={expanded ? props.problem : undefined}
+    >
+      <RowPressable
+        accessibilityRole="button"
+        accessibilityLabel={props.title}
+        accessibilityState={{ expanded }}
+        onPress={() => {
+          if (expanded) send(speaker ? "leaveSpeakerTest" : "leaveMicTest", "");
+          setExpanded(!expanded);
+        }}
+      >
+        <ListRowLayout
+          icon={speaker ? "speaker.wave.2" : "mic"}
+          label={props.title}
+          accessory={
+            <SymbolView
+              name={expanded ? "chevron.up" : "chevron.down"}
+              size={16}
+              tintColorClassName="accent-chevron"
+            />
+          }
+        />
+      </RowPressable>
+      {expanded ? props.children : null}
+    </SettingsSection>
   );
 }
 
@@ -177,82 +216,41 @@ function MicrophoneSettings({
   readonly send: (action: TalkieCommand, id: string) => void;
 }) {
   const m = useMessages();
-  const [draft, setDraft] = useState(mic.url);
-  const address = talkieMicAddress(mic, draft);
   return (
-    <>
-      {mic.showTest ? (
-        <SettingsSection
-          title={m(copy.title)}
-          separated
-          problem={mic.problem ? m(mic.problem) : undefined}
-        >
-          <MicrophoneMeter store={store} />
-          <SliderRow
-            icon="waveform"
-            label={m(copy.threshold)}
-            {...mic.slider}
-            onChange={(value) => send("micThreshold", String(value))}
-          />
-          <AppText textRole="footnote" className="px-4 py-3 text-foreground-muted">
-            {mic.configured ? `${m(copy.upload)}\n${mic.url}` : m(copy.offline)}
-          </AppText>
-          {mic.rows.map((row) => (
-            <ListRow
-              key={row.action}
-              icon={row.icon}
-              tone={row.action === "stopMic" ? "danger" : "default"}
-              label={m(row.label)}
-              {...(row.detail ? { description: m(row.detail) } : {})}
-              disabled={address.testDisabled || row.disabled === true}
-              onPress={() => send(row.action, activeId)}
-            />
-          ))}
-          {mic.text ? (
-            <AppText selectable className="px-4 py-3 text-base leading-normal text-foreground">
-              {mic.text}
-            </AppText>
-          ) : null}
-          {mic.text ? (
-            <ListRow icon="trash" label={m(copy.clear)} onPress={() => send("clearMic", "")} />
-          ) : null}
-        </SettingsSection>
-      ) : null}
-      <SettingsSection
-        title={m(copy.asr)}
-        separated
-        footer={m(copy.format)}
-        problem={mic.configProblem ? m(mic.configProblem) : undefined}
-      >
-        <ListInputRow
-          accessibilityLabel={m(copy.address)}
-          placeholder={address.placeholder}
-          keyboard="url"
-          value={draft}
-          disabled={mic.active}
-          onChangeText={setDraft}
-          returnKeyType="done"
-          onSubmit={(value) => {
-            const submitted = talkieMicAddress(mic, value);
-            if (!submitted.saveDisabled) send("saveAsr", submitted.url);
-          }}
-        />
+    <TestSection
+      kind="mic"
+      title={m(copy.title)}
+      problem={mic.problem ? m(mic.problem) : undefined}
+    >
+      <MicrophoneMeter store={store} />
+      <SliderRow
+        icon="waveform"
+        label={m(copy.threshold)}
+        {...mic.slider}
+        onChange={(value) => send("micThreshold", String(value))}
+      />
+      <AppText textRole="footnote" className="px-4 py-3 text-foreground-muted">
+        {mic.configured ? m(copy.upload) : m(copy.offline)}
+      </AppText>
+      {mic.rows.map((row) => (
         <ListRow
-          icon="checkmark"
-          label={m(copy.save)}
-          disabled={address.saveDisabled}
-          onPress={() => send("saveAsr", address.url)}
+          key={row.action}
+          icon={row.icon}
+          tone={row.action === "stopMic" ? "danger" : "default"}
+          label={m(row.label)}
+          {...(row.detail ? { description: m(row.detail) } : {})}
+          disabled={mic.disabled || row.disabled === true}
+          onPress={() => send(row.action, activeId)}
         />
-        {mic.configured ? (
-          <ListRow
-            icon="trash"
-            tone="danger"
-            label={m(copy.remove)}
-            disabled={mic.active}
-            onPress={() => send("clearAsr", "")}
-          />
-        ) : null}
-      </SettingsSection>
-    </>
+      ))}
+      {mic.text ? (
+        <AppText selectable className="px-4 py-3 text-base leading-normal text-foreground">
+          {mic.text}
+        </AppText>
+      ) : null}
+      {mic.text ? (
+        <ListRow icon="trash" label={m(copy.clear)} onPress={() => send("clearMic", "")} />
+      ) : null}
+    </TestSection>
   );
 }

@@ -121,7 +121,10 @@ export class SpeechModelStore extends Context.Service<
     /** Cheap size check for status polls; never hashes the file. */
     readonly isReady: (model: ModelFile) => Effect.Effect<boolean>;
     /** The installed file once its SHA-256 has been verified, hashing it on first use. */
-    readonly installedPath: (model: ModelFile) => Effect.Effect<string | undefined>;
+    readonly installedPath: (
+      model: ModelFile,
+      talkie?: boolean,
+    ) => Effect.Effect<string | undefined>;
     /** Links a copy the Hugging Face cache or Handy already holds; fetches only without one. */
     readonly download: (
       model: ModelFile,
@@ -160,6 +163,8 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
+  const bundled = path.join(path.dirname(yield* HostProcess.ExecutablePath), "resources", "talkie");
+  const verifiedBundles = new Map<string, string>();
   const directory = path.join(config.stateDir, "speech", "models");
   // The server already owns this state directory; no download can be active before the store opens.
   for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
@@ -455,9 +460,21 @@ const make = Effect.gen(function* () {
         ),
       ),
     ),
-    installedPath: Effect.fn("SpeechModelStore.installedPath")((model) =>
-      verifiedPath(model, modelPath(model)),
-    ),
+    installedPath: Effect.fn("SpeechModelStore.installedPath")(function* (model, talkie = false) {
+      if (talkie && config.mode === "desktop") {
+        const file = path.join(bundled, path.basename(model.filename));
+        const info = yield* expectedFile(model, file);
+        if (info) {
+          const marker = identity(model, info);
+          if (verifiedBundles.get(file) === marker) return file;
+          if (yield* digestMatches(model.sha256, file)) {
+            verifiedBundles.set(file, marker);
+            return file;
+          }
+        }
+      }
+      return yield* verifiedPath(model, modelPath(model));
+    }),
     download,
     remove: Effect.fn("SpeechModelStore.remove")(function* (model) {
       const file = modelPath(model);

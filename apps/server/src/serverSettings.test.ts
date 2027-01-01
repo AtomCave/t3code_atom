@@ -1058,6 +1058,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           cloudSpeechCredentials: {
             openai: usageReference,
             xai: "literal-fixture",
+            doubao: "speech-key-fixture",
+            volcengineAccessKeyId: "billing-id-fixture",
+            volcengineSecretAccessKey: "billing-secret-fixture",
             elevenlabs: usageReference,
           },
           textGenerators: {
@@ -1124,6 +1127,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           xai: SECRET_REDACTED,
           openrouter: "",
           elevenlabs: SECRET_REDACTED,
+          doubao: SECRET_REDACTED,
+          volcengineAccessKeyId: SECRET_REDACTED,
+          volcengineSecretAccessKey: SECRET_REDACTED,
         });
         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
@@ -1169,6 +1175,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           xai: "literal-fixture",
           openrouter: "",
           elevenlabs: usageReference,
+          doubao: "speech-key-fixture",
+          volcengineAccessKeyId: "billing-id-fixture",
+          volcengineSecretAccessKey: "billing-secret-fixture",
         });
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
         assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);

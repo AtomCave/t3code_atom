@@ -1267,6 +1267,7 @@ export const ServerConfig = Schema.Struct({
   pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
   /** `secrets.storePasted` may read the key through a secret provider reference. */
   pastedSecretReferences: Schema.optionalKey(Schema.Boolean),
+  talkieThreadId: Schema.optionalKey(ThreadId),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**

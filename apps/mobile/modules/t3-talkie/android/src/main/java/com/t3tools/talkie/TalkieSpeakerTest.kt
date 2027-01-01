@@ -3,8 +3,10 @@ package com.t3tools.talkie
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.SequenceInputStream
+import java.util.Collections
 
-/** One test at a time on the bonded link. Only controls and state changes cross the JS bridge. */
+/** Plays pre-encoded assets and synthesized replies over the same paced GATT stream. */
 internal class TalkieSpeakerTest(
   private val open: (String) -> InputStream,
   private val now: () -> Long,
@@ -12,6 +14,7 @@ internal class TalkieSpeakerTest(
   private val schedule: (Long, () -> Unit) -> Unit,
   private val cancelTimer: () -> Unit,
   private val publish: () -> Unit,
+  private val onReplyFinished: (Boolean) -> Unit = {},
 ) {
   // Pre-encoded 20 ms BLE packets, including the sequence number and IMA predictor.
   enum class Track(val asset: String, val frameCount: Int) {
@@ -23,6 +26,9 @@ internal class TalkieSpeakerTest(
   private enum class Write { TEST, VOL, FRAME, STOP, ABORT }
 
   private var pending: Write? = null
+  private var frameCount = 0
+  var reply = false
+    private set
   private var sequence = 0
   private var sentVolume = 0
   private var started = 0L
@@ -43,6 +49,10 @@ internal class TalkieSpeakerTest(
     if (next != State.PLAYING) close()
     if (pending == null) cancelTimer()
     publish()
+    if (reply) {
+      if (next == State.PLAYED && !writing) onReplyFinished(true)
+      if (next == State.FAILED || next == State.STOPPING) onReplyFinished(false)
+    }
   }
 
   fun adjust(value: Int) {
@@ -55,11 +65,16 @@ internal class TalkieSpeakerTest(
     }
   }
 
-  fun play(selected: Track = Track.VOICE) {
+  fun play(selected: Track = Track.VOICE, frames: List<ByteArray>? = null) {
     if (volume == 0 || busy) return
+    reply = frames != null
+    frameCount = frames?.sumOf { it.size / 166 } ?: selected.frameCount
+    if (frameCount == 0) return update(State.FAILED)
     track = selected
     stream = try {
-      DataInputStream(open(track.asset).buffered())
+      val input = if (frames == null) open(track.asset).buffered()
+        else SequenceInputStream(Collections.enumeration(frames.map { it.inputStream() }))
+      DataInputStream(input)
     } catch (_: IOException) {
       return update(State.FAILED)
     }
@@ -96,6 +111,11 @@ internal class TalkieSpeakerTest(
           update(State.FAILED)
           return write(Write.ABORT)
         }
+        // Every part starts at zero and every IMA packet has its own predictor.
+        if (reply) {
+          frame[1] = sequence.toByte()
+          frame[2] = (sequence ushr 8).toByte()
+        }
         sequence++
         frame
       }
@@ -111,6 +131,7 @@ internal class TalkieSpeakerTest(
     val kind = pending ?: return
     pending = null
     cancelTimer()
+    if (reply && state == State.PLAYED && kind == Write.STOP) return onReplyFinished(true)
     if (state == State.STOPPING) {
       if (kind == Write.ABORT) update(State.IDLE) else write(Write.ABORT)
       return
@@ -120,7 +141,7 @@ internal class TalkieSpeakerTest(
       schedule(2_000) { update(State.FAILED) }
       return
     }
-    if (sequence == track.frameCount) {
+    if (sequence == frameCount) {
       close()
       draining = true
       write(Write.STOP)

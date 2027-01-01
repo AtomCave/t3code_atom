@@ -13,6 +13,7 @@ class TalkiePlaybackTest {
   private var timer: (() -> Unit)? = null
   private val writes = mutableListOf<ByteArray>()
   private fun asset(track: Track) = File("src/main/assets", track.asset).readBytes()
+  private val confirmations = mutableListOf<Boolean>()
   private val speaker = TalkieSpeakerTest(
     open = { File("src/main/assets", it).inputStream() },
     now = { time },
@@ -25,6 +26,7 @@ class TalkiePlaybackTest {
     },
     cancelTimer = { timer = null },
     publish = {},
+    onReplyFinished = { confirmations.add(it) },
   )
 
   private fun stream(track: Track = Track.VOICE) {
@@ -44,6 +46,78 @@ class TalkiePlaybackTest {
     }
     speaker.written()
     assertEquals("STOP:${writes.size - 2}", writes.last().decodeToString())
+  }
+
+  @Test
+  fun acceptsOnlyCompleteSequentialDesktopPackets() {
+    val audio = asset(Track.VOICE)
+    assertEquals(true, validReplyAudio(audio))
+    assertEquals(false, validReplyAudio(audio.copyOf(audio.size - 1)))
+    audio[167] = 4
+    assertEquals(false, validReplyAudio(audio))
+  }
+
+  @Test
+  fun waitsForTheEntireReplyThenStreamsAcrossPartsWithOneStartAndStop() {
+    val audio = TalkieReplyAudio()
+    val part = asset(Track.VOICE)
+    val count = Track.VOICE.frameCount
+    repeat(24) {
+      audio.append(part, more = true)
+      assertNull(audio.take())
+    }
+    audio.append(part, more = false)
+    speaker.play(frames = requireNotNull(audio.take()))
+    assertNull(audio.take())
+    assertEquals("TEST:5", writes.single().decodeToString())
+    repeat(count * 25) { sequence ->
+      speaker.written()
+      timer?.invoke()
+      val frame = writes.last()
+      val offset = sequence % count * 166
+      assertEquals(sequence, (frame[1].toInt() and 255) or ((frame[2].toInt() and 255) shl 8))
+      assertArrayEquals(part.copyOfRange(offset + 3, offset + 166), frame.copyOfRange(3, 166))
+    }
+    speaker.written()
+    assertEquals("STOP:${count * 25}", writes.last().decodeToString())
+    assertEquals(count * 25 + 2, writes.size)
+    speaker.written()
+    speaker.received("PLAYED")
+    assertEquals(listOf(true), confirmations)
+  }
+
+  @Test
+  fun discardsAnInterruptedReplyAndOnlySplitsAtTheFirmwareSequenceLimit() {
+    val audio = TalkieReplyAudio()
+    audio.append(asset(Track.VOICE), more = true)
+    audio.clear()
+    assertNull(audio.take())
+    val part = ByteArray(2250 * 166)
+    repeat(30) { audio.append(part, more = it != 29) }
+    assertEquals(29, audio.take()?.size)
+    assertEquals(1, audio.take()?.size)
+    assertNull(audio.take())
+  }
+
+  @Test
+  fun longRepliesOnlyAdvanceAfterPlaybackAndGattBothFinish() {
+    val parts = listOf("第一段", "第二段")
+    for ((index, part) in parts.withIndex()) {
+      speaker.play(frames = listOf(ByteArray(166)))
+      speaker.written()
+      speaker.written()
+      assertEquals("STOP:1", writes.last().decodeToString())
+      if (index == 0) speaker.received("PLAYED") else speaker.written()
+      assertEquals(index, confirmations.size)
+      if (index == 0) speaker.written() else speaker.received("PLAYED")
+      assertEquals(part, parts[confirmations.lastIndex])
+      assertEquals(index + 1, confirmations.size)
+      assertEquals(true, confirmations.last())
+    }
+    speaker.play(frames = listOf(ByteArray(166)))
+    speaker.received("BREAK")
+    speaker.received("PLAYED")
+    assertEquals(false, confirmations.last())
   }
 
   @Test

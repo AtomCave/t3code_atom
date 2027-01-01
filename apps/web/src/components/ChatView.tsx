@@ -663,6 +663,7 @@ export default function ChatView(props: ChatViewProps) {
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
+  const saveTalkieRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode);
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
     reportFailure: false,
   });
@@ -1219,10 +1220,14 @@ export default function ChatView(props: ChatViewProps) {
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
-  const runtimeMode =
-    composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
-    defaultRuntimeMode;
+  const isTalkie =
+    serverThread !== null &&
+    environmentById.get(environmentId)?.serverConfig?.talkieThreadId === serverThread.id;
+  const runtimeMode = isTalkie
+    ? serverThread.runtimeMode
+    : (composerRuntimeMode ??
+      (isServerThread ? activeThread?.runtimeMode : undefined) ??
+      defaultRuntimeMode);
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -3653,6 +3658,18 @@ export default function ChatView(props: ChatViewProps) {
     supportsProviderSwitchingViaHandoff,
     multipleModelSelections,
     runtimeMode,
+    persistHardwareMode: isTalkie
+      ? (mode) => {
+          void saveTalkieRuntimeMode({
+            environmentId,
+            input: {
+              threadId: serverThread.id,
+              runtimeMode: mode,
+              createdAt: new Date().toISOString(),
+            },
+          });
+        }
+      : undefined,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
     setPendingServerThreadEnvModeEntry,

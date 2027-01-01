@@ -2,6 +2,43 @@
 
 Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
 
+## Talk to your desktop with AI Talkie
+
+The desktop app creates an **AI Talkie** thread under **No project** on first launch. Choose a model there. Changing permissions in this thread immediately applies to future hardware turns. A permission selected in an older, unsent desktop draft may need to be selected again.
+
+On Android, connect to your desktop and pair the device under **Settings → Hardware**. The phone sends audio over the paired T3 connection. The desktop transcribes it locally with the bundled Qwen3-ASR model, or its installed local voice model if Qwen is unavailable. If several desktops are available, choose one under **Voice conversation**.
+
+After pairing, T3 Code reconnects to the last device when you open the app, turn Bluetooth back on or bring the device back into range. Choose **Disconnect** or **Cancel** to stop automatic reconnection. Choose **Reconnect** to enable it again.
+
+With the device connected, use **Screen timeout** under **Settings → Hardware** to change how long the backlight stays on. The device remembers this setting and defaults to two minutes. If the option is missing, update the device firmware. Tap **Speaker test** or **Microphone test** to expand the controls. Collapsing a section stops that test.
+
+Under **Settings → Hardware → Talk button mode**, choose how to record with the physical button. The device remembers your choice.
+
+- **Hold to talk** is the default. Hold the button until you hear the tone, then release it to stop.
+- **Tap to start and stop** starts recording on the first press and stops on the second. During playback, press once to interrupt the audio, then press again to start recording.
+
+Both modes stop after 60 seconds. **Stopping a recording sends the transcript straight to the AI Talkie thread.** To test without sending, use the recording controls on the phone or choose **Stop sending transcripts**. Select the desktop again to resume.
+
+With updated firmware, the screen briefly shows your transcript. A typing robot and timer show when the agent is working (工作中) and when the answer is being prepared for playback (整理中).
+
+In **Settings → Voice → AI Talkie** on your desktop, choose a separate **AI Talkie summary model** or leave it off to use the cleanup model. To use a service such as DeepSeek, add it as a [text generator](./text-generation.md) first. The selected model receives the final answer. Edit **AI Talkie summary prompt** to change the length, tone or priorities. Clear it or use Reset to restore the default. Changes apply to the next summary.
+
+After each voice request, the desktop asks the model to summarize the final answer for playback. If the model fails or produces an unusable summary, the desktop asks it to try once more. These model calls can incur charges. Only a model-generated summary is spoken. If both attempts fail, the phone reports a delivery error.
+
+Choose **AI Talkie speech synthesis** in the same settings. With **Doubao Speech**, the desktop sends the spoken summary to Volcengine and uses your API quota. Enable Doubao TTS 3.0, then create a key in the [Doubao Speech console](https://console.volcengine.com/speech/new/setting/apikeys?projectName=default). A Volcengine Ark key won't work. Select one environment, enter the key and choose **Save**. Leave **Doubao voice ID** blank for the built-in Tuanzi voice or enter another TTS 3.0 voice ID. You can replace or remove the saved key here. The phone receives the audio and never needs the key.
+
+**Doubao usage today** counts successful AI Talkie synthesis on this desktop from the time tracking was installed. It resets at local midnight. The estimate uses the [Doubao TTS 3.0 pay-as-you-go rate](https://docs.volcengine.com/docs/doubao-voice/billing-instructions?lang=zh). Each Chinese character counts twice. Discounts and prepaid credits can change the final charge.
+
+To see your account’s available balance, choose **Set up balance checks**. Use a separate Volcengine IAM account with only [QueryBalanceAcct](https://docs.volcengine.com/docs/billing-center/query-balance-acct-query-user-account-balance-information?lang=zh) permission. Enter its access key ID and secret access key. These credentials are optional. People who can change the environment’s settings can see the balance. Choose **Refresh** to check it again. While Doubao is selected, the desktop checks every 30 minutes and warns you below ¥10 by default. Set the threshold to zero to stop automatic checks or remove the billing keys to disconnect billing.
+
+**CosyVoice** is the default. Run the local CosyVoice service on your desktop at `http://127.0.0.1:50000` with the `/inference_instruct` endpoint. In **Settings → Voice → AI Talkie**, enter the **CosyVoice voice ID** registered with the service (default `自定义音色1`). Leave **CosyVoice instructions** blank for the voice's natural delivery. The local service may save the generated audio on disk.
+
+For longer answers, the desktop splits the summary at sentence boundaries and synthesizes each part. It adjusts loudness and compresses the audio for the speaker. The phone waits until it has the whole reply, then plays it over Bluetooth as one continuous stream. Longer replies can take more time to start. Press the talk button to interrupt the entire reply. The summary uses text and image descriptions. Open the thread for the full answer, including images, tables and code.
+
+Once connected, you can switch to another app. Android keeps the Bluetooth service active while voice conversation is enabled. Only the physical talk button can start a recording in the background. Microphone and speaker tests stop when you leave the settings page.
+
+Starting another recording, disconnecting, or choosing **Stop sending transcripts** cancels pending playback. A task already sent to the desktop keeps running. If Android stops the app, reopen it to resume automatic reconnection.
+
 ## Send a recording
 
 Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.

@@ -739,11 +739,12 @@ const make = Effect.gen(function* () {
         "transcription",
         Effect.gen(function* () {
           yield* requireSupported;
-          const definition = selectedModel(settings);
-          const [modelPath, installedVadPath] = yield* Effect.all(
-            [installedModelPath(definition), store.installedPath(SILERO_VAD)],
-            { concurrency: "unbounded" },
-          );
+          const talkie = options.speechSource === "talkie";
+          const qwen = talkie ? getSpeechModel("handy-computer/Qwen3-ASR-0.6B-gguf") : undefined;
+          const qwenPath = qwen && (yield* store.installedPath(qwen, true));
+          const definition = qwen && qwenPath ? qwen : selectedModel(settings);
+          const modelPath = qwenPath ?? (yield* installedModelPath(definition));
+          const installedVadPath = yield* store.installedPath(SILERO_VAD, talkie);
           // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
           const samples =
             encoding === "m4a"
@@ -777,7 +778,9 @@ const make = Effect.gen(function* () {
                 ),
               catch: (cause) => speechError("model preparation", cause),
             });
-            const vadPath = yield* silenceModelPath(loaded, options, false);
+            const vadPath = talkie
+              ? installedVadPath
+              : yield* silenceModelPath(loaded, options, false);
             const customWords = normalizeSpeechCustomWords(options.speechCustomWords).terms;
             const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
             // The vocabulary capability guarantees plain transcription, not translation.

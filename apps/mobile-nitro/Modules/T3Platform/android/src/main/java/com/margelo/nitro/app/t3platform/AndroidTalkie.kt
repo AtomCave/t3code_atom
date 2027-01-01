@@ -28,11 +28,12 @@ object AndroidTalkie : DefaultLifecycleObserver {
   }
 
   override fun onResume(owner: LifecycleOwner) {
-    if (pending != null) finishRequest() else central?.publish()
+    central?.resume()
+    if (pending != null) finishRequest()
   }
 
   override fun onPause(owner: LifecycleOwner) {
-    central?.stopTest()
+    central?.pause()
   }
 
   override fun onDestroy(owner: LifecycleOwner) {

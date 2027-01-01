@@ -11,6 +11,7 @@ class TalkieMicSessionTest {
   private val uploads = mutableListOf<(String, String) -> Unit>()
   private val lengths = mutableListOf<Int>()
   private val statuses = mutableListOf<String>()
+  private val buttonMessages = mutableListOf<String>()
   private val captions = mutableListOf<String>()
   private var cancelled = false
   private val mic = TalkieMicTest(
@@ -21,6 +22,7 @@ class TalkieMicSessionTest {
     disconnect = { error("Unexpected disconnect") },
     publish = {},
     post = { it() },
+    onButtonTranscript = { buttonMessages.add(it) },
     onTranscript = { captions.add(it) },
     onStatus = { statuses.add(it) },
     transcribe = { _, pcm, complete ->
@@ -43,7 +45,7 @@ class TalkieMicSessionTest {
 
   @Test
   fun physicalButtonSubmitsOnceAfterTheMatchingEndAndDiscardsStaleResults() {
-    mic.received("START", "http://localhost:8765")
+    mic.received("START", "recording")
     frames(3000)
     assertEquals("capturing", mic.phase)
     assertFalse(mic.manual)
@@ -55,22 +57,29 @@ class TalkieMicSessionTest {
     mic.received("END:3000")
     assertEquals(listOf(1920000), lengths)
     assertEquals(listOf("BUSY"), statuses)
-    mic.received("START", "http://localhost:8765")
+    mic.received("START", "recording")
     uploads.first()("old", "")
     assertTrue(captions.isEmpty())
     frames(30)
     mic.received("END:30")
     uploads.last()("new", "")
     assertEquals(listOf("new"), captions)
+    speak()
+    pause()
+    mic.received("MIC:OFF")
+    mic.written()
+    uploads.last()("test", "")
+    assertEquals(listOf("new", "test"), captions)
+    assertEquals(listOf("new"), buttonMessages)
   }
 
   @Test
   fun missingButtonFramesCancelAndUnconfiguredAsrNeverUpload() {
-    mic.received("START", "http://localhost:8765")
+    mic.received("START", "recording")
     frames(12)
     mic.received("END:13")
     assertEquals("capture", mic.issue)
-    mic.received("START", "http://localhost:8765")
+    mic.received("START", "recording")
     frames(12)
     mic.cancel()
     assertEquals(listOf("ABORT"), writes)
@@ -87,7 +96,7 @@ class TalkieMicSessionTest {
   @Test
   fun deviceDeadlineClosesManualRecordingWithoutAnExtraAbort() {
     for (count in listOf(2997, 3000)) {
-      mic.start("http://localhost:8765", manual = true)
+      mic.start("recording", manual = true)
       mic.written()
       mic.received("MIC:ON")
       frames(count)
@@ -99,8 +108,8 @@ class TalkieMicSessionTest {
     assertEquals(listOf("MIC", "MIC"), writes)
   }
 
-  private fun speak(url: String = "http://localhost:8765") {
-    mic.start(url)
+  private fun speak(id: String = "recording") {
+    mic.start(id)
     mic.received("MIC:ON")
     assertTrue(mic.written())
     val data = File("src/main/assets/talkie/welcome.adpcm").readBytes()
@@ -120,7 +129,7 @@ class TalkieMicSessionTest {
   }
 
   @Test
-  fun onlyACompletePhraseWithAnAddressCanStartTranscription() {
+  fun onlyACompletePhraseWithAnIdCanStartTranscription() {
     speak("")
     pause()
     mic.written()
@@ -140,7 +149,7 @@ class TalkieMicSessionTest {
 
   @Test
   fun earlyStopTimeoutAndPttNeverUploadPartialSpeech() {
-    mic.start("http://localhost:8765")
+    mic.start("recording")
     mic.cancel()
     mic.written()
     mic.received("MIC:ON")
@@ -161,7 +170,7 @@ class TalkieMicSessionTest {
 
   @Test
   fun manualRecordingKeepsQuietFramesAndRequiresFinishOrTheTimeLimit() {
-    mic.start("http://localhost:8765", manual = true)
+    mic.start("recording", manual = true)
     mic.written()
     mic.received("MIC:ON")
     assertTrue(mic.manual)
@@ -184,7 +193,7 @@ class TalkieMicSessionTest {
 
   @Test
   fun cancelDuringManualFinishDiscardsTheClip() {
-    mic.start("http://localhost:8765", manual = true)
+    mic.start("recording", manual = true)
     mic.received("MIC:ON")
     repeat(12) { n ->
       mic.frame(ByteArray(166).apply { this[0] = 0xa0.toByte(); this[1] = n.toByte() }, -10)

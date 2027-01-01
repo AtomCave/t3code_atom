@@ -131,6 +131,13 @@
       },
       "locked": true
     },
+    "talkieSummaryModelSelection": { "value": null, "locked": true },
+    "talkieSummaryPrompt": { "value": "", "locked": true },
+    "talkieTtsProvider": { "value": "cosyvoice", "locked": true },
+    "talkieBalanceAlertCny": { "value": 10, "locked": true },
+    "talkieDoubaoVoiceId": { "value": "", "locked": true },
+    "talkieVoiceId": { "value": "", "locked": true },
+    "talkieVoiceInstruction": { "value": "", "locked": true },
     "textGenerators": { "value": {}, "locked": true },
     "threadGroupsEnabled": { "value": false, "locked": true },
     "threadTitleInstructions": { "value": "", "locked": true },

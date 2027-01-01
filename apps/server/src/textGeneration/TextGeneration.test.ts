@@ -100,6 +100,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "exhausted",
   "not installed",
   "disabled",
+  "disabled, dedicated summary model",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
 ] as const;
@@ -215,6 +216,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
+    if (primaryState === "disabled, dedicated summary model") {
+      const result = yield* service
+        .generateTranscriptionPostProcessing({
+          cwd: "/tmp",
+          prompt: "Summarize the reply for playback.",
+          modelSelection: selection,
+          allowProviderFallback: false,
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(result)).toBe(true);
+      expect(calls).toEqual([]);
+      return;
+    }
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",

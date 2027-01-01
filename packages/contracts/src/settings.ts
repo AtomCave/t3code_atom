@@ -1532,7 +1532,12 @@ export const CloudSpeechCredentials = Schema.Struct({
   xai: CloudSpeechCredential,
   openrouter: CloudSpeechCredential,
   elevenlabs: CloudSpeechCredential,
+  doubao: Schema.optionalKey(TrimmedString).pipe(secretSetting),
+  volcengineAccessKeyId: Schema.optionalKey(TrimmedString).pipe(secretSetting),
+  volcengineSecretAccessKey: Schema.optionalKey(TrimmedString).pipe(secretSetting),
 });
+
+const TalkieBalanceAlertCny = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const CodexMcpToolApproval = Schema.Struct({
   projectId: ProjectId,
@@ -1606,7 +1611,18 @@ export const ServerSettings = Schema.Struct({
   ),
   // Vocabulary shared by everyone who dictates in a project; it lives with the project's environment.
   speechProjectCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
+  // Null uses the same model as speech cleanup until a separate voice summary model is chosen.
+  talkieSummaryModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  talkieSummaryPrompt: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  talkieTtsProvider: Schema.Literals(["cosyvoice", "doubao"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("cosyvoice" as const)),
+  ),
+  talkieBalanceAlertCny: TalkieBalanceAlertCny.pipe(Schema.withDecodingDefault(Effect.succeed(10))),
+  talkieDoubaoVoiceId: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  talkieVoiceId: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  talkieVoiceInstruction: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2410,6 +2426,9 @@ export const ServerSettingsPatch = Schema.Struct({
       xai: Schema.optionalKey(SettingsSecretValue),
       openrouter: Schema.optionalKey(SettingsSecretValue),
       elevenlabs: Schema.optionalKey(SettingsSecretValue),
+      doubao: Schema.optionalKey(TrimmedString).pipe(secretSetting),
+      volcengineAccessKeyId: Schema.optionalKey(TrimmedString).pipe(secretSetting),
+      volcengineSecretAccessKey: Schema.optionalKey(TrimmedString).pipe(secretSetting),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),
@@ -2417,6 +2436,13 @@ export const ServerSettingsPatch = Schema.Struct({
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  talkieSummaryModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  talkieSummaryPrompt: Schema.optionalKey(TrimmedString),
+  talkieTtsProvider: Schema.optionalKey(Schema.Literals(["cosyvoice", "doubao"])),
+  talkieBalanceAlertCny: Schema.optionalKey(TalkieBalanceAlertCny),
+  talkieDoubaoVoiceId: Schema.optionalKey(TrimmedString),
+  talkieVoiceId: Schema.optionalKey(TrimmedString),
+  talkieVoiceInstruction: Schema.optionalKey(TrimmedString),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
