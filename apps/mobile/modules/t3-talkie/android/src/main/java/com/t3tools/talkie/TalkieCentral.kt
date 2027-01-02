@@ -335,7 +335,7 @@ class TalkieCentral(
         }
         if (id == activeId) return@checked snapshot()
         close()
-        connect(adapter, id)
+        connect(adapter, id, direct = true)
       }
       "disconnect" -> {
         prefs.edit().putBoolean(AUTO_CONNECT, false).apply()
@@ -464,15 +464,21 @@ class TalkieCentral(
     snapshot("reconnecting")
   }
 
-  private fun connect(adapter: BluetoothAdapter, id: String) {
+  private fun connect(adapter: BluetoothAdapter, id: String, direct: Boolean = false) {
     watch()
     activeId = id
     val device = adapter.getRemoteDevice(id)
-    if (reconnect && device.bondState != BluetoothDevice.BOND_BONDED) return finish("pairingFailed")
-    // Android can wait for a known peripheral's advertisements without a high-duty scan.
-    gatt = device.connectGatt(app, reconnect, callbacks, BluetoothDevice.TRANSPORT_LE)
+    val bonded = device.bondState == BluetoothDevice.BOND_BONDED
+    if (!direct && !bonded) return finish("pairingFailed")
+    // A tap requests an immediate connection. A failed first link must not cancel retries.
+    if (direct && id == savedId && bonded) {
+      reconnect = true
+      retryDelay = 1_000L
+      prefs.edit().putBoolean(AUTO_CONNECT, true).apply()
+    }
+    gatt = device.connectGatt(app, !direct, callbacks, BluetoothDevice.TRANSPORT_LE)
     if (gatt == null) return finish("failed")
-    advance(Step.CONNECT)
+    advance(Step.CONNECT, direct)
   }
 
   private fun allowed(permission: String) =
@@ -596,20 +602,19 @@ class TalkieCentral(
     }
   }
 
-  private fun advance(next: Step) {
+  private fun advance(next: Step, direct: Boolean = false) {
     step = next
     // The firmware may initiate authentication as soon as the link opens, before discovery.
     val pairing = next == Step.BOND || gatt?.device?.bondState == BluetoothDevice.BOND_BONDING
     val timeout = when {
       pairing -> 75_000L
-      next == Step.CONNECT && reconnect -> 120_000L
-      next == Step.CONNECT -> 25_000L
+      next == Step.CONNECT -> if (direct) 25_000L else 120_000L
       else -> 15_000L
     }
     schedule(timeout) { finish("timeout") }
     val nextStatus = when {
       pairing -> "pairing"
-      next == Step.CONNECT && reconnect -> "reconnecting"
+      next == Step.CONNECT && !direct -> "reconnecting"
       next == Step.SUBSCRIBE || next == Step.HELLO || next == Step.READY -> "handshake"
       else -> "connecting"
     }
